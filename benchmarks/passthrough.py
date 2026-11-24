@@ -7,11 +7,13 @@ import json
 import os
 from pathlib import Path
 import platform
-import select
+from queue import Empty, SimpleQueue
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+from threading import Thread
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -60,28 +62,75 @@ def saved_parts(file):
         return parts
 
 
-def interrupt(program, environment, signum):
+def interrupt(program, environment, signum, arguments=("mcp",)):
     request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2024-11-05", "capabilities": {},
         "clientInfo": {"name": "officerelay-passthrough", "version": "1"},
     }}
-    with subprocess.Popen([program, "mcp"], env=environment, start_new_session=True,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    windows = os.name == "nt"
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows
+               else {"start_new_session": True})
+    with subprocess.Popen([program, *arguments], env=environment, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **options) as process:
         try:
             process.stdin.write(json.dumps(request).encode() + b"\n")
             process.stdin.flush()
-            ready, _, _ = select.select([process.stdout], [], [], 10)
-            if not ready:
-                raise ValueError("OfficeCLI MCP did not initialize")
-            response = json.loads(process.stdout.readline())
+            ready = SimpleQueue()
+            reader = Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True)
+            reader.start()
+            try:
+                response = json.loads(ready.get(timeout=10))
+            except Empty as err:
+                raise ValueError("OfficeCLI MCP did not initialize") from err
+            reader.join()
             if response.get("id") != 1 or "protocolVersion" not in response.get("result", {}):
                 raise ValueError(f"unexpected OfficeCLI MCP response: {response}")
-            os.killpg(process.pid, signum)
-            return process.wait(timeout=5)
+            if process.poll() is not None:
+                raise ValueError("the MCP process exited before interruption")
+            if windows:
+                process.send_signal(signum)
+            else:
+                os.killpg(process.pid, signum)
+            process.wait(timeout=5)
+            stdout, stderr = process.communicate(timeout=5)
+            return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
         finally:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
+                if windows:
+                    # A child reading stdin can exit when the test closes its pipe.
+                    process.stdin.close()
+                    process.kill()
+                else:
+                    os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
+
+
+def windows_console_probe(wrapper, env, signum):
+    # Exercise a child that writes during shutdown and chooses its own status.
+    script = """
+import json
+import signal
+import sys
+import time
+
+def finish(signum, frame):
+    time.sleep(0.2)
+    print('backend received Ctrl+Break', flush=True)
+    print('backend completed shutdown', file=sys.stderr, flush=True)
+    raise SystemExit(47)
+
+signal.signal(signal.SIGBREAK, finish)
+request = json.loads(sys.stdin.readline())
+print(json.dumps({'id': request['id'], 'result': {'protocolVersion': '2024-11-05'}}), flush=True)
+time.sleep(12)
+"""
+    arguments = ("-c", script)
+    direct = interrupt(sys.executable, env, signum, arguments)
+    wrapped = interrupt(wrapper, dict(env, OFFICERELAY_OFFICECLI=sys.executable), signum, arguments)
+    if (direct.returncode, direct.stdout.strip(), direct.stderr.strip()) != (
+            47, b"backend received Ctrl+Break", b"backend completed shutdown"):
+        raise ValueError("the direct console probe did not finish its interrupt handler")
+    return matched("windows_console_backend_shutdown", direct, wrapped)
 
 
 def compare(backend, wrapper):
@@ -126,21 +175,26 @@ def compare(backend, wrapper):
         if xlsx_rows(workbook) != [["Item", "Quantity"], [value, 27]] or saved_parts(workbook) != direct_parts:
             raise ValueError("saved workbook parts differ from the direct OfficeCLI edit")
 
-    signals = {}
+    interrupt_signals = []
     if os.name == "posix":
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            direct = interrupt(backend, env, signum)
-            wrapped = interrupt(wrapper, env, signum)
-            if direct != wrapped or direct == 0:
-                raise ValueError(f"{signum.name}: OfficeCLI exited {direct}, wrapped OfficeCLI exited {wrapped}")
-            signals[signum.name] = wrapped
+        interrupt_signals = [signal.SIGINT, signal.SIGTERM]
+    elif os.name == "nt":
+        interrupt_signals = [signal.CTRL_BREAK_EVENT]
+        results.append(windows_console_probe(wrapper, env, signal.CTRL_BREAK_EVENT))
+    signals = {}
+    for signum in interrupt_signals:
+        direct = interrupt(backend, env, signum)
+        wrapped = interrupt(wrapper, env, signum)
+        matched(signum.name, direct, wrapped)
+        signals[signum.name] = wrapped.returncode
     return {"cases": results, "signals_after_mcp_initialize": signals}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--officecli", default=os.environ.get("OFFICERELAY_OFFICECLI", "officecli"))
-    parser.add_argument("--officerelay", default=os.environ.get("OFFICERELAY_BINARY", "bin/officerelay"))
+    wrapper_name = "bin/officerelay.exe" if os.name == "nt" else "bin/officerelay"
+    parser.add_argument("--officerelay", default=os.environ.get("OFFICERELAY_BINARY", wrapper_name))
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     backend, wrapper = resolve(args.officecli), resolve(args.officerelay)

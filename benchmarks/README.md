@@ -65,6 +65,10 @@ a path with spaces, a missing workbook, and a UTF-8 batch on stdin. It
 compares the saved workbook parts after both edits and normalizes the
 OfficeCLI modification timestamp. On Unix, it also compares process status
 for `SIGINT` and `SIGTERM` after the legacy OfficeCLI MCP server initializes.
+On Windows, run the same checker from an attached console. It sends
+`Ctrl+Break` to the test process group and compares the direct and wrapped
+OfficeCLI results. A second probe checks that the wrapper collects both
+streams and the custom exit status from a child that handles the event.
 
 This passed with OfficeCLI 1.0.143 on macOS arm64 and in a Debian 13 arm64
 container. In the same Debian runtime, all 16 paired saved-job attempts
