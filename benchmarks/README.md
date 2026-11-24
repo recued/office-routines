@@ -54,6 +54,23 @@ candidate should use the same mappings and destinations for initial and repeat
 inputs. The source workbook and CSV examples vary ordering and shape across
 the two cases.
 
+## OfficeCLI passthrough
+
+```sh
+python3 benchmarks/passthrough.py --out .benchmarks/passthrough.json
+```
+
+The checker compares exit codes, stdout, and stderr byte for byte. It uses
+a path with spaces, a missing workbook, and a UTF-8 batch on stdin. It
+compares the saved workbook parts after both edits and normalizes the
+OfficeCLI modification timestamp. On Unix, it also compares process status
+for `SIGINT` and `SIGTERM` after the legacy OfficeCLI MCP server initializes.
+
+This passed with OfficeCLI 1.0.143 on macOS arm64 and in a Debian 13 arm64
+container. In the same Debian runtime, all 16 paired saved-job attempts
+passed the v3 artifact checks. Go cross-builds succeeded for arm64 and amd64
+on macOS, Linux, and Windows. Windows runtime checks are pending.
+
 ## Repeat a job in one session
 
 ```sh

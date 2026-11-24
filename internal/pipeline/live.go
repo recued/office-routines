@@ -24,6 +24,7 @@ type liveSelection struct {
 
 type tableSnapshot struct {
 	path string
+	name string
 }
 
 type snapshotWriter struct {
@@ -153,12 +154,12 @@ func spoolWorkbook(ctx context.Context, excel data.LiveExcel, workbook string, t
 		if writer == nil || writer.rows != writer.want {
 			return capture, fmt.Errorf("live workbook %q has an incomplete snapshot of %q", workbook, table)
 		}
-		snapshots[liveSelection{workbook, strings.ToLower(table)}] = tableSnapshot{path: writer.file.Name()}
+		snapshots[liveSelection{workbook, strings.ToLower(table)}] = tableSnapshot{path: writer.file.Name(), name: table}
 	}
 	return capture, nil
 }
 
-func (run *engine) loadLive(ctx context.Context, input Input, columns []Column, headers []string) (relation, error) {
+func (run *engine) loadLive(ctx context.Context, input Input, columns []Column, headers []string, provenance Provenance) (relation, error) {
 	selection := liveSelection{input.Workbook, strings.ToLower(input.Table)}
 	snapshot, ok := run.snapshots[selection]
 	if !ok {
@@ -169,12 +170,14 @@ func (run *engine) loadLive(ctx context.Context, input Input, columns []Column, 
 		DateSystem string
 		Columns    []Column
 		Headers    []string
-	}{selection, input.DateSystem, columns, headers})
+		Provenance Provenance `json:",omitzero"`
+	}{selection, input.DateSystem, columns, headers, provenance})
 	if err != nil {
 		return relation{}, err
 	}
-	format := data.Format{Workbook: input.DateSystem != "", Date1904: input.DateSystem == "1904"}
-	return run.loadProjection(ctx, string(key), columns, func(visit func(int, []string, data.Format) error) error {
+	format := data.Format{Workbook: input.DateSystem != "", Date1904: input.DateSystem == "1904", Table: snapshot.name}
+	origin := rowOrigin{fields: provenance, workbook: input.Workbook}
+	return run.loadProjection(ctx, string(key), columns, origin, func(visit func(int, []string, data.Format) error) error {
 		label := fmt.Sprintf("workbook %q table %q", input.Workbook, input.Table)
 		return data.ProjectRows(label, headers, func(accept func(int, []string, data.Format) error) error {
 			return snapshot.read(ctx, format, accept)

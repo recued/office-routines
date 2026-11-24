@@ -111,6 +111,13 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 }
 
 func (run *engine) loadSources(ctx context.Context, root string, sources []Source) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	var projections []data.Projection
 	parts := make([][]relation, len(sources))
 	for i, source := range sources {
@@ -118,7 +125,6 @@ func (run *engine) loadSources(ctx context.Context, root string, sources []Sourc
 			return err
 		}
 		run.named[source.Name] = relation{}
-		var err error
 		parts[i], err = run.planSource(ctx, root, source, &projections)
 		if err != nil {
 			return fmt.Errorf("source %q: %w", source.Name, err)
@@ -142,7 +148,11 @@ func (run *engine) loadSources(ctx context.Context, root string, sources []Sourc
 }
 
 func (run *engine) planSource(ctx context.Context, root string, source Source, projections *[]data.Projection) ([]relation, error) {
-	if err := checkColumns(source.Columns); err != nil {
+	if len(source.Columns) == 0 {
+		return nil, fmt.Errorf("a source requires at least one input column")
+	}
+	columns := source.Provenance.schema(source.Columns)
+	if err := checkColumns(columns); err != nil {
 		return nil, err
 	}
 	if len(source.Files) == 0 {
@@ -155,7 +165,7 @@ func (run *engine) planSource(ctx context.Context, root string, source Source, p
 			return nil, err
 		}
 		if input.Workbook != "" {
-			part, err := run.loadLive(ctx, input, source.Columns, headers)
+			part, err := run.loadLive(ctx, input, columns, headers, source.Provenance)
 			if err != nil {
 				return nil, err
 			}
@@ -168,7 +178,7 @@ func (run *engine) planSource(ctx context.Context, root string, source Source, p
 		}
 		for _, path := range paths {
 			selection := data.Selection{Path: path, Sheet: input.Sheet, Table: input.Table}
-			part, err := run.planFile(ctx, selection, source.Columns, headers, projections)
+			part, err := run.planFile(ctx, root, selection, columns, headers, source.Provenance, projections)
 			if err != nil {
 				return nil, err
 			}
@@ -231,17 +241,18 @@ func headerMap(columns []Column, mappings map[string]string) ([]string, error) {
 	return headers, nil
 }
 
-func (run *engine) planFile(ctx context.Context, selection data.Selection, columns []Column, headers []string, projections *[]data.Projection) (relation, error) {
+func (run *engine) planFile(ctx context.Context, root string, selection data.Selection, columns []Column, headers []string, provenance Provenance, projections *[]data.Projection) (relation, error) {
 	var err error
 	selection.Path, err = data.CanonicalPath(selection.Path)
 	if err != nil {
 		return relation{}, err
 	}
 	key, err := json.Marshal(struct {
-		Selection data.Selection
-		Columns   []Column
-		Headers   []string
-	}{selection, columns, headers})
+		Selection  data.Selection
+		Columns    []Column
+		Headers    []string
+		Provenance Provenance `json:",omitzero"`
+	}{selection, columns, headers, provenance})
 	if err != nil {
 		return relation{}, err
 	}
@@ -252,14 +263,16 @@ func (run *engine) planFile(ctx context.Context, selection data.Selection, colum
 	if err != nil {
 		return relation{}, err
 	}
-	*projections = append(*projections, data.Projection{
-		Selection: selection, Columns: headers, Visit: run.insertRows(ctx, table),
-	})
+	origin := rowOrigin{fields: provenance}
+	if provenance.File != "" {
+		origin.file = provenancePath(root, selection.Path)
+	}
+	*projections = append(*projections, data.Projection{Selection: selection, Columns: headers, Visit: run.insertRows(ctx, table, origin)})
 	run.loaded[string(key)] = table
 	return table, nil
 }
 
-func (run *engine) loadProjection(ctx context.Context, key string, columns []Column, read func(func(int, []string, data.Format) error) error) (relation, error) {
+func (run *engine) loadProjection(ctx context.Context, key string, columns []Column, origin rowOrigin, read func(func(int, []string, data.Format) error) error) (relation, error) {
 	if table, ok := run.loaded[key]; ok {
 		return table, nil
 	}
@@ -267,23 +280,26 @@ func (run *engine) loadProjection(ctx context.Context, key string, columns []Col
 	if err != nil {
 		return relation{}, err
 	}
-	if err := read(run.insertRows(ctx, table)); err != nil {
+	if err := read(run.insertRows(ctx, table, origin)); err != nil {
 		return relation{}, err
 	}
 	run.loaded[key] = table
 	return table, nil
 }
 
-func (run *engine) insertRows(ctx context.Context, table relation) func(int, []string, data.Format) error {
+func (run *engine) insertRows(ctx context.Context, table relation, origin rowOrigin) func(int, []string, data.Format) error {
 	insert := table.insert() + " VALUES (" + placeholders(len(table.columns)) + ")"
 	values := make([]any, len(table.columns))
-	return func(_ int, row []string, format data.Format) error {
-		for i, col := range table.columns {
-			value, err := col.parse(row[i], format)
+	return func(number int, row []string, format data.Format) error {
+		for i, raw := range row {
+			value, err := table.columns[i].parse(raw, format)
 			if err != nil {
 				return err
 			}
 			values[i] = value
+		}
+		if len(row) < len(values) {
+			origin.values(values[len(row):], number, format)
 		}
 		return run.store.exec(ctx, insert, values...)
 	}

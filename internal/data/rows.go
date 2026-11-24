@@ -22,8 +22,11 @@ type Selection struct {
 }
 
 type Format struct {
-	Workbook bool
-	Date1904 bool
+	Workbook  bool
+	Date1904  bool
+	Sheet     string
+	Table     string
+	RowOffset int
 }
 
 // Rows visits worksheet or CSV records in order for independent readback.

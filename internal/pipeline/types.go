@@ -30,9 +30,10 @@ type Column struct {
 }
 
 type Source struct {
-	Name    string   `json:"name"`
-	Columns []Column `json:"columns"`
-	Files   []Input  `json:"files"`
+	Name       string     `json:"name"`
+	Columns    []Column   `json:"columns"`
+	Files      []Input    `json:"files"`
+	Provenance Provenance `json:"provenance,omitzero"`
 }
 
 type Input struct {

@@ -35,6 +35,7 @@ func TestJobUsesFreshWorkbookSnapshotAndVerifiesAKeyedWrite(t *testing.T) {
 		"version":1,"kind":"pipeline",
 		"sources":[
 		  {"name":"catalog","columns":[{"name":"sku","type":"text"},{"name":"label","type":"text"}],
+		   "provenance":{"workbook":"workbook_name","table":"table_name","row":"table_row"},
 		   "files":[{"workbook":"catalog","table":"StockCatalog","columns":{"sku":"SKU","label":"Name"}}]},
 		  {"name":"skus","columns":[{"name":"sku","type":"text"}],
 		   "files":[{"workbook":"catalog","table":"stockcatalog","columns":{"sku":"SKU"}}]},
@@ -81,7 +82,9 @@ func TestJobUsesFreshWorkbookSnapshotAndVerifiesAKeyedWrite(t *testing.T) {
 		if got.err != nil || got.receipt.Reads != (data.ReadStats{SourceReads: 1, LiveSnapshots: 1, LiveTables: 1, OfficeSyncs: 3}) {
 			t.Fatalf("unexpected job result: %+v, %v", got.receipt, got.err)
 		}
-		checkFile(t, filepath.Join(destination, "joined.csv"), "sku,amount,right_sku,right_label\n0010,0.30,0010,"+trial.label+"\n")
+		checkFile(t, filepath.Join(destination, "joined.csv"),
+			"sku,amount,right_sku,right_label,right_workbook_name,right_table_name,right_table_row\n0010,0.30,0010,"+
+				trial.label+",catalog,StockCatalog,2\n")
 		checkFile(t, filepath.Join(destination, "skus.csv"), "sku\n0010\n")
 	}
 	update := put(t, root, "update.json", `{

@@ -242,6 +242,7 @@ func (reader *Reader) scan(ctx context.Context, path string, input io.ReaderAt, 
 type sheetRead struct {
 	window rowWindow
 	read   *fileRead
+	table  string
 }
 
 func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size int64, reads []*fileRead) (err error) {
@@ -255,7 +256,7 @@ func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size 
 	for _, read := range reads {
 		selection := read.projection.Selection
 		window := rowWindow{firstRow: 1}
-		var sheet string
+		var sheet, tableName string
 		if selection.Table != "" {
 			table, err := book.Table(selection.Sheet, selection.Table)
 			if err != nil {
@@ -265,7 +266,7 @@ func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size 
 			if err != nil {
 				return err
 			}
-			sheet = table.Sheet
+			sheet, tableName = table.Sheet, table.Name
 		} else {
 			sheet, err = book.Sheet(selection.Sheet)
 			if err != nil {
@@ -275,9 +276,8 @@ func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size 
 		if _, found := sheets[sheet]; !found {
 			order = append(order, sheet)
 		}
-		sheets[sheet] = append(sheets[sheet], sheetRead{window: window, read: read})
+		sheets[sheet] = append(sheets[sheet], sheetRead{window: window, read: read, table: tableName})
 	}
-	format := Format{Workbook: true, Date1904: book.Date1904}
 	for _, sheet := range order {
 		reader.Stats.WorksheetReads++
 		if err := book.Rows(ctx, sheet, reader.Scratch, func(number int, row []string) error {
@@ -290,6 +290,8 @@ func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size 
 				if window.firstColumn > 0 {
 					fields = row[min(window.firstColumn-1, len(row)):min(window.lastColumn, len(row))]
 				}
+				format := Format{Workbook: true, Date1904: book.Date1904,
+					Sheet: sheet, Table: selected.table, RowOffset: window.firstRow - 1}
 				if err := selected.read.projector.accept(number-window.firstRow+1, fields, format); err != nil {
 					return err
 				}

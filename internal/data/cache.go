@@ -59,7 +59,7 @@ func (cache *Cache) get(key cacheKey) (projectedRows, bool) {
 func (cache *Cache) add(key cacheKey, rows projectedRows) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	bytes := cap(rows.payload) + entryOverhead
+	bytes := cap(rows.payload) + len(rows.format.Sheet) + len(rows.format.Table) + entryOverhead
 	if bytes > cache.budget {
 		return
 	}

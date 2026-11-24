@@ -22,6 +22,17 @@ headers in that file. An Excel source can name a `sheet` or a `table`. A
 named table can move to a different range while the job keeps the same
 selection. Its totals row is excluded.
 
+Add `"provenance":{"file":"source_file","sheet":"source_sheet","table":"source_table","row":"source_row"}`
+to a source to include those coordinates in its rows. The names on the right
+become output columns. A `workbook` field records the connection name for
+live input. Saved file paths use `/` separators and are relative to the input
+directory when the resolved file is inside it. Rows are one-based with the
+header included. Saved Excel rows use worksheet coordinates, CSV rows count
+records, and live rows count from their table header. Unavailable fields are
+null. Provenance travels with each row through filters and deduplication, and
+joins apply the usual right-column prefix. A grouped result can include these
+columns as grouping keys.
+
 | Type | Input and export |
 | --- | --- |
 | `text` | Exact text including leading zeros and case. |

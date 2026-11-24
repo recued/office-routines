@@ -12,6 +12,7 @@ import (
 )
 
 type ExcelTable struct {
+	Name   string
 	Sheet  string
 	Range  string
 	Totals int
@@ -136,7 +137,11 @@ func (book *Workbook) Table(sheet, name string) (ExcelTable, error) {
 			if (table.Headers != nil && *table.Headers != 1) || table.Totals < 0 {
 				return found, fmt.Errorf("named Excel table %q requires one header row and valid bounds", name)
 			}
-			found = ExcelTable{Sheet: worksheet.name, Range: table.Range, Totals: table.Totals}
+			name := table.Name
+			if name == "" {
+				name = table.DisplayName
+			}
+			found = ExcelTable{Name: name, Sheet: worksheet.name, Range: table.Range, Totals: table.Totals}
 		}
 	}
 	if found.Sheet == "" {

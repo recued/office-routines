@@ -19,9 +19,10 @@ binary and choose a saved job for work they currently script or repeat by hand.
 
 ## Command compatibility
 
-- [ ] Qualify OfficeCLI passthrough with existing JSON readers, batch stdin,
-  paths containing spaces, native failures, and interruption on Windows,
-  macOS, and Linux. Keep OfficeCLI as the owner of legacy command behavior.
+- [x] Qualify OfficeCLI passthrough with JSON reads, UTF-8 batch stdin, paths
+  containing spaces, native failures, and interruption on macOS arm64 and
+  Linux arm64. Cross-build for arm64 and amd64 on macOS, Linux, and Windows.
+- [ ] Run the passthrough checks on Windows and verify console interruption.
 - [x] Extend the versioned saved job format beyond comparison to compose
   multiple operations and outputs. Keep job commands in the `job` namespace.
 - [x] Expose a typed job tool over stdio MCP. Test side-by-side discovery
@@ -34,7 +35,7 @@ binary and choose a saved job for work they currently script or repeat by hand.
   new files and support explicit types for identifiers, dates, and amounts.
 - [x] Compose append, keyed join, unmatched records, filter, deduplication,
   grouped totals, and split outputs with documented duplicate behavior.
-- [ ] Carry source provenance through the tables into jobs that need it.
+- [x] Carry optional source coordinates through typed tables and exports.
 - [x] Add a shared, byte-bounded RAM cache keyed by saved file contents and
   projection. Offer a fresh read and reuse identical imports within jobs.
 - [x] Consolidate different projections of the same saved file into one

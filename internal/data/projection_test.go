@@ -52,12 +52,13 @@ func TestOneWorkbookReadFansOutToSeveralProjections(t *testing.T) {
 	for round := 0; round < 2; round++ {
 		reader := &Reader{Cache: cache}
 		var table, sheet, history [][]string
-		view := func(sheet, table string, columns []string, into *[][]string) Projection {
+		view := func(sheet, table string, columns []string, into *[][]string, metadata Format) Projection {
+			metadata.Workbook, metadata.Date1904 = true, true
 			return Projection{
 				Selection: Selection{Path: path, Sheet: sheet, Table: table}, Columns: columns,
 				Visit: func(_ int, row []string, format Format) error {
-					if format != (Format{Workbook: true, Date1904: true}) {
-						t.Errorf("lost workbook metadata: %+v", format)
+					if format != metadata {
+						t.Errorf("workbook metadata: got %+v, want %+v", format, metadata)
 					}
 					*into = append(*into, row)
 					return nil
@@ -65,9 +66,9 @@ func TestOneWorkbookReadFansOutToSeveralProjections(t *testing.T) {
 			}
 		}
 		if err := reader.ProjectAll(t.Context(), []Projection{
-			view("", "Catalog", []string{"SKU", "Price"}, &table),
-			view("sheet1", "", []string{"Note"}, &sheet),
-			view("", "Dates", []string{"Listed"}, &history),
+			view("", "catalog", []string{"SKU", "Price"}, &table, Format{Sheet: "Sheet1", Table: "Catalog"}),
+			view("sheet1", "", []string{"Note"}, &sheet, Format{Sheet: "Sheet1"}),
+			view("", "Dates", []string{"Listed"}, &history, Format{Sheet: "History", Table: "Dates", RowOffset: 2}),
 		}); err != nil {
 			t.Fatal(err)
 		}
