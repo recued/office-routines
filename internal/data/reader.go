@@ -6,14 +6,20 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"officerelay/internal/ooxml"
+	"officerelay/internal/staging"
 )
 
 type ReadStats struct {
 	SourceReads    int `json:"source_reads"`
+	WorksheetReads int `json:"worksheet_reads,omitempty"`
 	SavedSnapshots int `json:"saved_snapshots"`
 	CacheHits      int `json:"cache_hits"`
 	LiveSnapshots  int `json:"live_snapshots,omitempty"`
@@ -23,10 +29,22 @@ type ReadStats struct {
 
 // Reader belongs to a single job. Its cache may be shared by other jobs.
 type Reader struct {
-	Cache *Cache
-	Fresh bool
-	Excel LiveExcel
-	Stats ReadStats
+	Cache   *Cache
+	Fresh   bool
+	Excel   LiveExcel
+	Scratch *staging.Area
+	Stats   ReadStats
+}
+
+type Projection struct {
+	Selection Selection
+	Columns   []string
+	Visit     func(int, []string, Format) error
+}
+
+type projectedFile struct {
+	path  string
+	views []Projection
 }
 
 // Project resolves headers and visits the requested columns in physical row order.
@@ -37,95 +55,259 @@ func (reader *Reader) Project(ctx context.Context, path, sheet string, columns [
 }
 
 func (reader *Reader) ProjectSelection(ctx context.Context, selection Selection, columns []string, visit func(int, []string, Format) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	limit := reader.Cache.entryLimit()
-	content, err := captureSmallFile(selection.Path, limit)
-	if err != nil {
-		return err
-	}
-	if content == nil {
-		reader.Stats.SourceReads++
-		return projectSelection(ctx, selection, nil, columns, visit)
-	}
-	reader.Stats.SavedSnapshots++
-	key, err := projectionKey(selection, columns, content)
-	if err != nil {
-		return err
-	}
-	if !reader.Fresh {
-		if rows, found := reader.Cache.get(key); found {
-			reader.Stats.CacheHits++
-			return rows.replay(ctx, selection.Path, len(columns), visit)
-		}
-	}
-	reader.Stats.SourceReads++
-	var rows projectedRows
-	err = projectSelection(ctx, selection, bytes.NewReader(content), columns, func(number int, fields []string, format Format) error {
-		if limit > 0 && !rows.append(number, fields, format, limit) {
-			rows.payload = nil
-			limit = 0
-		}
-		return visit(number, fields, format)
-	})
-	if err == nil && limit > 0 {
-		rows.payload = bytes.Clone(rows.payload)
-		reader.Cache.add(key, rows)
-	}
-	return err
+	return reader.ProjectAll(ctx, []Projection{{Selection: selection, Columns: columns, Visit: visit}})
 }
 
-// Capturing small files allows the digest and the parser to use the same
-// bytes. Large sources keep the normal streaming path with no cached copy.
-func captureSmallFile(path string, limit int) ([]byte, error) {
+// ProjectAll opens each saved file once. Different projections of a sheet
+// receive rows from the same traversal, including overlapping named tables.
+func (reader *Reader) ProjectAll(ctx context.Context, projections []Projection) error {
+	var files []projectedFile
+	byPath := make(map[string]int)
+	for _, projection := range projections {
+		if err := validHeaders(projection.Columns); err != nil {
+			return fmt.Errorf("%s: %w", projection.Selection.Path, err)
+		}
+		path, err := CanonicalPath(projection.Selection.Path)
+		if err != nil {
+			return err
+		}
+		index, found := byPath[path]
+		if !found {
+			index = len(files)
+			byPath[path] = index
+			files = append(files, projectedFile{path: path})
+		}
+		projection.Selection.Path = path
+		files[index].views = append(files[index].views, projection)
+	}
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := reader.projectFile(ctx, file); err != nil {
+			return fmt.Errorf("%s: %w", file.path, err)
+		}
+	}
+	return nil
+}
+
+func CanonicalPath(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(absolute)
+}
+
+func openSource(path string) (*os.File, os.FileInfo, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular input file", path)
-	}
-	if limit == 0 || info.Size() > int64(limit) {
-		return nil, nil
+		return nil, nil, fmt.Errorf("%s is not a regular input file", path)
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil {
-		return nil, err
+		file.Close()
+		return nil, nil, err
 	}
-	if !os.SameFile(info, opened) || opened.Size() != info.Size() || opened.ModTime() != info.ModTime() {
-		return nil, fmt.Errorf("%s changed while opening the input", path)
+	if !sameVersion(info, opened) {
+		file.Close()
+		return nil, nil, fmt.Errorf("%s changed while opening the input", path)
 	}
-	content := make([]byte, int(opened.Size()))
-	if _, err := io.ReadFull(file, content); err != nil {
-		return nil, fmt.Errorf("capture %s: %w", path, err)
-	}
-	after, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if after.Size() != opened.Size() || after.ModTime() != opened.ModTime() {
-		return nil, fmt.Errorf("%s changed while reading the input", path)
-	}
-	return content, nil
+	return file, opened, nil
 }
 
-func projectionKey(selection Selection, columns []string, content []byte) (cacheKey, error) {
-	path, err := filepath.Abs(selection.Path)
-	if err != nil {
-		return cacheKey{}, err
+func sameVersion(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+type fileRead struct {
+	projection Projection
+	projector  rowProjector
+	key        cacheKey
+	rows       projectedRows
+	cacheLimit int
+}
+
+func (read *fileRead) accept(number int, row []string, format Format) error {
+	if read.cacheLimit > 0 && !read.rows.append(number, row, format, read.cacheLimit) {
+		read.rows.payload = nil
+		read.cacheLimit = 0
 	}
-	selection.Path = path
+	return read.projection.Visit(number, row, format)
+}
+
+func (reader *Reader) projectFile(ctx context.Context, source projectedFile) error {
+	file, info, err := openSource(source.path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var input io.ReaderAt = file
+	limit := reader.Cache.entryLimit()
+	cacheable := limit > 0 && info.Size() <= int64(limit)
+	var digest [sha256.Size]byte
+	if cacheable {
+		content := make([]byte, int(info.Size()))
+		if _, err := io.ReadFull(file, content); err != nil {
+			return fmt.Errorf("capture saved input: %w", err)
+		}
+		input = bytes.NewReader(content)
+		digest = sha256.Sum256(content)
+		reader.Stats.SavedSnapshots++
+	}
+	reads := make([]*fileRead, 0, len(source.views))
+	for _, projection := range source.views {
+		read := &fileRead{projection: projection}
+		read.projector = rowProjector{columns: projection.Columns, visit: read.accept}
+		if cacheable {
+			key, err := projectionKey(projection.Selection, projection.Columns, digest)
+			if err != nil {
+				return err
+			}
+			read.key = key
+			if rows, hit := reader.Cache.get(key); hit && !reader.Fresh {
+				reader.Stats.CacheHits++
+				if err := rows.replay(ctx, source.path, len(projection.Columns), projection.Visit); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		reads = append(reads, read)
+	}
+	if len(reads) > 0 {
+		if cacheable {
+			for _, read := range reads {
+				// Several new projections share one file's cache assembly budget.
+				read.cacheLimit = limit / len(reads)
+			}
+		}
+		reader.Stats.SourceReads++
+		if err := reader.scan(ctx, source.path, input, info.Size(), reads); err != nil {
+			return err
+		}
+		for _, read := range reads {
+			if err := read.projector.finish(); err != nil {
+				return err
+			}
+		}
+	}
+	after, err := os.Stat(source.path)
+	if err != nil {
+		return err
+	}
+	if !sameVersion(info, after) {
+		return fmt.Errorf("input changed while reading it")
+	}
+	for _, read := range reads {
+		if read.cacheLimit > 0 {
+			read.rows.payload = bytes.Clone(read.rows.payload)
+			reader.Cache.add(read.key, read.rows)
+		}
+	}
+	return nil
+}
+
+func (reader *Reader) scan(ctx context.Context, path string, input io.ReaderAt, size int64, reads []*fileRead) error {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".csv":
+		for _, read := range reads {
+			selection := read.projection.Selection
+			if selection.Sheet != "" || selection.Table != "" {
+				return fmt.Errorf("CSV input does not have a worksheet or table")
+			}
+		}
+		return csvRows(ctx, io.NewSectionReader(input, 0, size), func(number int, row []string) error {
+			for _, read := range reads {
+				if err := read.projector.accept(number, row, Format{}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	case ".xlsx":
+		return reader.scanWorkbook(ctx, input, size, reads)
+	default:
+		return fmt.Errorf("unsupported input file type")
+	}
+}
+
+type sheetRead struct {
+	window rowWindow
+	read   *fileRead
+}
+
+func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size int64, reads []*fileRead) (err error) {
+	book, err := ooxml.OpenWorkbook(input, size)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, book.Close()) }()
+	var order []string
+	sheets := make(map[string][]sheetRead)
+	for _, read := range reads {
+		selection := read.projection.Selection
+		window := rowWindow{firstRow: 1}
+		var sheet string
+		if selection.Table != "" {
+			table, err := book.Table(selection.Sheet, selection.Table)
+			if err != nil {
+				return err
+			}
+			window, err = tableWindow(table)
+			if err != nil {
+				return err
+			}
+			sheet = table.Sheet
+		} else {
+			sheet, err = book.Sheet(selection.Sheet)
+			if err != nil {
+				return err
+			}
+		}
+		if _, found := sheets[sheet]; !found {
+			order = append(order, sheet)
+		}
+		sheets[sheet] = append(sheets[sheet], sheetRead{window: window, read: read})
+	}
+	format := Format{Workbook: true, Date1904: book.Date1904}
+	for _, sheet := range order {
+		reader.Stats.WorksheetReads++
+		if err := book.Rows(ctx, sheet, reader.Scratch, func(number int, row []string) error {
+			for _, selected := range sheets[sheet] {
+				window := selected.window
+				if number < window.firstRow || window.lastRow > 0 && number > window.lastRow {
+					continue
+				}
+				fields := row
+				if window.firstColumn > 0 {
+					fields = row[min(window.firstColumn-1, len(row)):min(window.lastColumn, len(row))]
+				}
+				if err := selected.read.projector.accept(number-window.firstRow+1, fields, format); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return fmt.Errorf("worksheet %q: %w", sheet, err)
+		}
+	}
+	return nil
+}
+
+func projectionKey(selection Selection, columns []string, digest [sha256.Size]byte) (cacheKey, error) {
 	descriptor, err := json.Marshal(struct {
 		Selection Selection
 		Columns   []string
 		Content   [sha256.Size]byte
-	}{selection, columns, sha256.Sum256(content)})
+	}{selection, columns, digest})
 	if err != nil {
 		return cacheKey{}, err
 	}

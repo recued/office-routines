@@ -164,15 +164,29 @@ func writeInvoice(ctx context.Context, client *officecli.Client, template, outpu
 
 func readInvoices(ctx context.Context, reader *data.Reader, directory string, spec InvoiceJob) ([]*invoice, error) {
 	headers := spec.Invoices
+	lines := spec.Items
 	records := make(map[string]*invoice)
 	names := make(map[string]string)
-	err := reader.Project(ctx, relativeTo(directory, headers.File), headers.Sheet,
-		[]string{headers.ID, headers.Customer, headers.Date}, func(_ int, fields []string) error {
+	countInvoices := 0
+	get := func(id string) *invoice {
+		record := records[id]
+		if record == nil {
+			id = strings.Clone(id)
+			record = &invoice{ID: id}
+			records[id] = record
+		}
+		return record
+	}
+	err := reader.ProjectAll(ctx, []data.Projection{{
+		Selection: data.Selection{Path: relativeTo(directory, headers.File), Sheet: headers.Sheet},
+		Columns:   []string{headers.ID, headers.Customer, headers.Date},
+		Visit: func(_ int, fields []string, _ data.Format) error {
 			id, customer, date := fields[0], fields[1], fields[2]
 			if strings.TrimSpace(id) == "" || strings.TrimSpace(customer) == "" {
 				return fmt.Errorf("invoice ID and customer are required")
 			}
-			if _, exists := records[id]; exists {
+			record := get(id)
+			if record.Name != "" {
 				return fmt.Errorf("duplicate invoice ID %q", id)
 			}
 			if _, err := time.Parse(time.DateOnly, date); err != nil {
@@ -183,23 +197,16 @@ func readInvoices(ctx context.Context, reader *data.Reader, directory string, sp
 			if other, exists := names[folded]; exists {
 				return fmt.Errorf("invoice IDs %q and %q resolve to the same output filename", other, id)
 			}
-			names[folded] = id
-			records[id] = &invoice{ID: id, Customer: customer, Date: date, Name: name}
+			names[folded] = record.ID
+			record.Customer, record.Date, record.Name = strings.Clone(customer), strings.Clone(date), name
+			countInvoices++
 			return nil
-		})
-	if err != nil {
-		return nil, err
-	}
-	if len(records) == 0 {
-		return nil, fmt.Errorf("invoice source has a header and no records")
-	}
-	lines := spec.Items
-	err = reader.Project(ctx, relativeTo(directory, lines.File), lines.Sheet,
-		[]string{lines.ID, lines.Description, lines.Quantity, lines.UnitCents}, func(_ int, fields []string) error {
-			record, exists := records[fields[0]]
-			if !exists {
-				return fmt.Errorf("line item for unknown invoice %q", fields[0])
-			}
+		},
+	}, {
+		Selection: data.Selection{Path: relativeTo(directory, lines.File), Sheet: lines.Sheet},
+		Columns:   []string{lines.ID, lines.Description, lines.Quantity, lines.UnitCents},
+		Visit: func(_ int, fields []string, _ data.Format) error {
+			record := get(fields[0])
 			count, err := data.NonnegativeInteger(fields[2], lines.Quantity)
 			if err != nil {
 				return err
@@ -217,15 +224,22 @@ func readInvoices(ctx context.Context, reader *data.Reader, directory string, sp
 			}
 			record.Cents += amount
 			record.Lines = append(record.Lines, invoiceLine{
-				Description: fields[1], Quantity: count, UnitCents: cents, Amount: amount,
+				Description: strings.Clone(fields[1]), Quantity: count, UnitCents: cents, Amount: amount,
 			})
 			return nil
-		})
+		},
+	}})
 	if err != nil {
 		return nil, err
 	}
+	if countInvoices == 0 {
+		return nil, fmt.Errorf("invoice source has a header and no records")
+	}
 	result := make([]*invoice, 0, len(records))
 	for _, record := range records {
+		if record.Name == "" {
+			return nil, fmt.Errorf("line item for unknown invoice %q", record.ID)
+		}
 		result = append(result, record)
 	}
 	slices.SortFunc(result, func(a, b *invoice) int { return strings.Compare(a.ID, b.ID) })

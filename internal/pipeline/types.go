@@ -71,13 +71,15 @@ func (spec Spec) HasLiveOutput() bool {
 }
 
 type Result struct {
-	Rows          int             `json:"rows"`
-	Files         int             `json:"files"`
-	SourceReads   int             `json:"source_reads"`
-	Storage       string          `json:"storage"`
-	DiskBytes     int64           `json:"staging_bytes"`
-	SnapshotBytes int64           `json:"live_snapshot_bytes,omitempty"`
-	Live          *data.LiveWrite `json:"live,omitempty"`
+	Rows             int             `json:"rows"`
+	Files            int             `json:"files"`
+	SourceReads      int             `json:"source_reads"`
+	Storage          string          `json:"storage"`
+	DiskBytes        int64           `json:"staging_bytes"`
+	SnapshotBytes    int64           `json:"live_snapshot_bytes,omitempty"`
+	ScratchPeakBytes int64           `json:"scratch_peak_bytes"`
+	SQLiteLimitBytes int64           `json:"sqlite_memory_limit_bytes"`
+	Live             *data.LiveWrite `json:"live,omitempty"`
 }
 
 func checkColumns(columns []Column) error {

@@ -33,22 +33,30 @@ type quantity struct {
 	units int64
 }
 
-// compare reuses identical projected inputs within one job. The ordering
-// of the result follows the key and is independent of the source row order.
+// compare reads each workbook or CSV once and sorts the result by order key.
 func compare(ctx context.Context, reader *data.Reader, directory string, spec Comparison) ([][]any, error) {
-	loaded := make(map[Source][]quantity)
-	read := func(source Source) ([]quantity, error) {
+	sources := append([]Source{spec.Master}, spec.Shipments...)
+	loaded := make(map[Source]*[]quantity)
+	var projections []data.Projection
+	for i, source := range sources {
 		if source.File == "" || source.Key == "" || source.Quantity == "" ||
 			source.Key == source.Quantity {
 			return nil, fmt.Errorf("each source needs a file and two distinct named columns")
 		}
-		source.File = relativeTo(directory, source.File)
-		if rows, found := loaded[source]; found {
-			return rows, nil
+		path, err := data.CanonicalPath(relativeTo(directory, source.File))
+		if err != nil {
+			return nil, err
+		}
+		source.File = path
+		sources[i] = source
+		if _, found := loaded[source]; found {
+			continue
 		}
 		var rows []quantity
-		err := reader.Project(ctx, source.File, source.Sheet, []string{source.Key, source.Quantity},
-			func(_ int, fields []string) error {
+		loaded[source] = &rows
+		projections = append(projections, data.Projection{
+			Selection: data.Selection{Path: source.File, Sheet: source.Sheet}, Columns: []string{source.Key, source.Quantity},
+			Visit: func(_ int, fields []string, _ data.Format) error {
 				if strings.TrimSpace(fields[0]) == "" {
 					return fmt.Errorf("empty key in %q", source.Key)
 				}
@@ -58,18 +66,13 @@ func compare(ctx context.Context, reader *data.Reader, directory string, spec Co
 				}
 				rows = append(rows, quantity{key: strings.Clone(fields[0]), units: units})
 				return nil
-			})
-		if err != nil {
-			return nil, err
-		}
-		loaded[source] = rows
-		return rows, nil
+			},
+		})
 	}
-
-	orders, err := read(spec.Master)
-	if err != nil {
+	if err := reader.ProjectAll(ctx, projections); err != nil {
 		return nil, err
 	}
+	orders := *loaded[sources[0]]
 	master := make(map[string]int64, len(orders))
 	for _, row := range orders {
 		if _, exists := master[row.key]; exists {
@@ -78,12 +81,8 @@ func compare(ctx context.Context, reader *data.Reader, directory string, spec Co
 		master[row.key] = row.units
 	}
 	shipped := make(map[string]int64)
-	for _, source := range spec.Shipments {
-		rows, err := read(source)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
+	for _, source := range sources[1:] {
+		for _, row := range *loaded[source] {
 			if shipped[row.key] > math.MaxInt64-row.units {
 				return nil, fmt.Errorf("shipment quantity overflow for %q", row.key)
 			}

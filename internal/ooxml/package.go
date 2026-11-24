@@ -10,8 +10,9 @@ import (
 )
 
 type document struct {
-	file  *zip.ReadCloser
-	parts map[string]*zip.File
+	file        *zip.ReadCloser
+	parts       map[string]*zip.File
+	decodeLimit uint64
 }
 
 func open(name string) (*document, error) {
@@ -44,6 +45,9 @@ func (doc *document) decode(part string, value any) error {
 	if !ok {
 		return fmt.Errorf("missing Office part %s", part)
 	}
+	if doc.decodeLimit > 0 && member.UncompressedSize64 > doc.decodeLimit {
+		return fmt.Errorf("Office metadata part %s exceeds %d bytes", part, doc.decodeLimit)
+	}
 	file, err := member.Open()
 	if err != nil {
 		return err
@@ -73,6 +77,9 @@ func (doc *document) relationships(part string) (relationships, error) {
 	}
 	folder := path.Dir(part)
 	rels := path.Join(folder, "_rels", path.Base(part)+".rels")
+	if part == "" {
+		rels = "_rels/.rels"
+	}
 	if err := doc.decode(rels, &data); err != nil {
 		return nil, err
 	}

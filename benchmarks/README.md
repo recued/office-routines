@@ -121,11 +121,36 @@ comparison still made two OfficeCLI calls to produce its workbook. A small
 fixture establishes the job and cache behavior. Larger inputs will measure
 the value of keeping parsed data in memory.
 
+## Large saved inputs
+
+```sh
+python3 benchmarks/large_pipeline.py --out .benchmarks/large-stream-v1.json
+```
+
+The [large fixture](fixtures/large-v1.json) uses an 8,000-row shared-string
+catalog and 50,000 and 60,000 transactions. OfficeRelay reads four input files
+per run and shares one worksheet scan between two distinct catalog projections.
+Both routes produce the same typed summary, unmatched SKU export, branch files,
+and catalog count. The job uses a 1 MiB initial SQLite page budget and a
+128 MiB combined scratch budget. The runner checks both sequential routes
+and runs the two OfficeRelay cases simultaneously to sample their total RSS.
+
+On macOS arm64 with OfficeCLI 1.0.143, all six runs passed the independent
+artifact checks. Each sequential figure is one observed run.
+
+| Input | OfficeCLI time | OfficeRelay time | OfficeCLI sampled RSS | OfficeRelay sampled RSS | OfficeRelay peak scratch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 50,000 transactions | 19.96 s | 4.16 s | 229.4 MiB | 117.1 MiB | 34.5 MiB |
+| 60,000 transactions | 18.35 s | 4.33 s | 235.6 MiB | 104.0 MiB | 41.1 MiB |
+
+OfficeCLI made three calls per job and OfficeRelay made zero. The parallel
+runs overlapped for 5.21 seconds and peaked at 147.3 MiB total sampled RSS
+including the runner. Both stayed within their respective scratch budgets.
+
 ## Qualification work
 
-Extend the same tasks with larger, independently generated cases and measure
-temporary disk high-water usage. Compare initial setup and repeat effort on
-real jobs with their current OfficeCLI scripts or Power Query workflows.
+Compare setup and repeat effort on real jobs with the user's current
+OfficeCLI scripts or Power Query workflows.
 The [desktop Excel fixture](../docs/live-excel.md#check-against-the-saved-file-route)
 compares the same exports from a connected catalog and a matched saved input.
 It also checks a keyed report write with a fresh snapshot and checks the

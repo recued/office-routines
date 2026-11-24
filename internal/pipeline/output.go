@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,10 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-
-	"github.com/xuri/excelize/v2"
 
 	"officerelay/internal/data"
 )
@@ -69,7 +67,20 @@ func (run *engine) split(ctx context.Context, table relation, folder string, out
 	if err := os.Mkdir(folder, 0o700); err != nil {
 		return 0, 0, err
 	}
-	files := make([]splitFile, 0)
+	indexFile, err := os.OpenFile(filepath.Join(folder, "groups.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer indexFile.Close()
+	index := bufio.NewWriter(indexFile)
+	keyNames, err := json.Marshal(output.SplitBy)
+	if err != nil {
+		return 0, 0, err
+	}
+	if _, err := fmt.Fprintf(index, `{"keys":%s,"files":[`, keyNames); err != nil {
+		return 0, 0, err
+	}
+	files := 0
 	var current *outputWriter
 	var previous []byte
 	var entry splitFile
@@ -83,7 +94,15 @@ func (run *engine) split(ctx context.Context, table relation, folder string, out
 		}
 		entry.Rows = current.rows - 1
 		rows += entry.Rows
-		files = append(files, entry)
+		if files > 0 {
+			if err := index.WriteByte(','); err != nil {
+				return err
+			}
+		}
+		if err := json.NewEncoder(index).Encode(entry); err != nil {
+			return err
+		}
+		files++
 		current = nil
 		return nil
 	}
@@ -124,17 +143,13 @@ func (run *engine) split(ctx context.Context, table relation, folder string, out
 	if err := finish(); err != nil {
 		return 0, 0, err
 	}
-	payload, err := json.MarshalIndent(struct {
-		Keys  []string    `json:"keys"`
-		Files []splitFile `json:"files"`
-	}{output.SplitBy, files}, "", "  ")
-	if err != nil {
+	if _, err := index.WriteString("]}\n"); err != nil {
 		return 0, 0, err
 	}
-	if err := os.WriteFile(filepath.Join(folder, "groups.json"), append(payload, '\n'), 0o600); err != nil {
+	if err := index.Flush(); err != nil {
 		return 0, 0, err
 	}
-	return len(files) + 1, rows, nil
+	return files + 1, rows, indexFile.Close()
 }
 
 func baseName(name string) bool {
@@ -155,7 +170,7 @@ func (run *engine) readRows(ctx context.Context, table relation, order string, v
 	query := "SELECT " + strings.Join(table.refs(""), ",") + " FROM " + table.id + " ORDER BY " + order
 	rows, err := run.store.conn.QueryContext(ctx, query)
 	if err != nil {
-		return err
+		return run.store.limitError(err)
 	}
 	defer rows.Close()
 	values := make([]any, len(table.columns))
@@ -171,19 +186,17 @@ func (run *engine) readRows(ctx context.Context, table relation, order string, v
 			return err
 		}
 	}
-	return rows.Err()
+	return run.store.limitError(rows.Err())
 }
 
 type outputWriter struct {
-	path          string
-	columns       []Column
-	rows          int
-	want          hash.Hash
-	file          *os.File
-	csv           *csv.Writer
-	book          *excelize.File
-	stream        *excelize.StreamWriter
-	decimalStyles map[int]int
+	path    string
+	columns []Column
+	rows    int
+	want    hash.Hash
+	file    *os.File
+	csv     *csv.Writer
+	book    *xlsxStream
 }
 
 func newWriter(path string, columns []Column) (*outputWriter, error) {
@@ -194,43 +207,23 @@ func newWriter(path string, columns []Column) (*outputWriter, error) {
 		}
 		return nil, err
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".csv":
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		writer.file = file
+	extension := strings.ToLower(filepath.Ext(path))
+	if extension != ".csv" && extension != ".xlsx" {
+		return nil, fmt.Errorf("output %q must end in .csv or .xlsx", path)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	writer.file = file
+	if extension == ".csv" {
 		writer.csv = csv.NewWriter(file)
-	case ".xlsx":
-		writer.book = excelize.NewFile(excelize.Options{TmpDir: filepath.Dir(path)})
-		stream, err := writer.book.NewStreamWriter("Sheet1")
+	} else {
+		writer.book, err = openXLSX(file, columns)
 		if err != nil {
 			writer.close()
 			return nil, err
 		}
-		writer.stream = stream
-		writer.decimalStyles = make(map[int]int)
-		for _, column := range columns {
-			if column.Type != "decimal" {
-				continue
-			}
-			if _, exists := writer.decimalStyles[column.Scale]; exists {
-				continue
-			}
-			format := "0"
-			if column.Scale > 0 {
-				format += "." + strings.Repeat("0", column.Scale)
-			}
-			style, err := writer.book.NewStyle(&excelize.Style{CustomNumFmt: &format})
-			if err != nil {
-				writer.close()
-				return nil, err
-			}
-			writer.decimalStyles[column.Scale] = style
-		}
-	default:
-		return nil, fmt.Errorf("output %q must end in .csv or .xlsx", path)
 	}
 	names := make([]string, len(columns))
 	for i, column := range columns {
@@ -245,34 +238,13 @@ func newWriter(path string, columns []Column) (*outputWriter, error) {
 
 func (writer *outputWriter) write(values []any) error {
 	text := make([]string, len(values))
-	cells := make([]any, len(values))
 	for i, value := range values {
-		column := writer.columns[i]
-		text[i] = column.text(value)
-		cells[i] = text[i]
-		if value == nil {
-			cells[i] = nil
-		} else if column.Type == "integer" || column.Type == "decimal" {
-			number := value.(int64)
-			if number >= -999_999_999_999_999 && number <= 999_999_999_999_999 {
-				if column.Type == "decimal" && writer.stream != nil {
-					decimal, err := strconv.ParseFloat(text[i], 64)
-					if err != nil {
-						return err
-					}
-					cells[i] = excelize.Cell{StyleID: writer.decimalStyles[column.Scale], Value: decimal}
-				} else {
-					cells[i] = number
-				}
-			}
-		} else if column.Type == "boolean" {
-			cells[i] = value.(int64) != 0
-		}
+		text[i] = writer.columns[i].text(value)
 	}
-	return writer.record(text, cells)
+	return writer.record(text, values)
 }
 
-func (writer *outputWriter) record(text []string, cells []any) error {
+func (writer *outputWriter) record(text []string, values []any) error {
 	writer.rows++
 	if err := json.NewEncoder(writer.want).Encode(text); err != nil {
 		return err
@@ -289,17 +261,7 @@ func (writer *outputWriter) record(text []string, cells []any) error {
 		}
 		return writer.csv.Write(text)
 	}
-	address, err := excelize.CoordinatesToCellName(1, writer.rows)
-	if err != nil {
-		return err
-	}
-	if cells == nil {
-		cells = make([]any, len(text))
-		for i, value := range text {
-			cells[i] = value
-		}
-	}
-	return writer.stream.SetRow(address, cells)
+	return writer.book.row(writer.rows, text, values)
 }
 
 func (writer *outputWriter) finish(ctx context.Context) error {
@@ -308,22 +270,8 @@ func (writer *outputWriter) finish(ctx context.Context) error {
 		if err := writer.csv.Error(); err != nil {
 			return err
 		}
-	} else {
-		if writer.rows > 1 {
-			last, err := excelize.CoordinatesToCellName(len(writer.columns), writer.rows)
-			if err != nil {
-				return err
-			}
-			if err := writer.stream.AddTable(&excelize.Table{Name: "Result", Range: "A1:" + last}); err != nil {
-				return err
-			}
-		}
-		if err := writer.stream.Flush(); err != nil {
-			return err
-		}
-		if err := writer.book.SaveAs(writer.path); err != nil {
-			return err
-		}
+	} else if err := writer.book.finish(writer.rows); err != nil {
+		return err
 	}
 	if err := writer.close(); err != nil {
 		return err
@@ -333,7 +281,7 @@ func (writer *outputWriter) finish(ctx context.Context) error {
 
 func (writer *outputWriter) verify(ctx context.Context) error {
 	sheet := ""
-	if writer.stream != nil {
+	if writer.book != nil {
 		sheet = "Sheet1"
 	}
 	actual := sha256.New()
@@ -373,11 +321,6 @@ func (writer *outputWriter) close() error {
 	if writer.file != nil {
 		err := writer.file.Close()
 		writer.file = nil
-		return err
-	}
-	if writer.book != nil {
-		err := writer.book.Close()
-		writer.book = nil
 		return err
 	}
 	return nil

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"officerelay/internal/data"
+	"officerelay/internal/staging"
 )
 
 const maxSnapshotBytes = 64 << 20
@@ -26,7 +27,7 @@ type tableSnapshot struct {
 }
 
 type snapshotWriter struct {
-	file    *os.File
+	file    *staging.File
 	encoder *json.Encoder
 	width   int
 	want    int
@@ -34,7 +35,7 @@ type snapshotWriter struct {
 }
 
 type quotaWriter struct {
-	file      *os.File
+	file      io.Writer
 	remaining *int64
 }
 
@@ -49,7 +50,7 @@ func (q quotaWriter) Write(payload []byte) (int, error) {
 
 // Capture each live workbook at job start. Multiple projections read the
 // same private table data, so transforms never resume from a newer view.
-func captureLive(ctx context.Context, reader *data.Reader, sources []Source, scratch string, budget int64) (map[liveSelection]tableSnapshot, int64, error) {
+func captureLive(ctx context.Context, reader *data.Reader, sources []Source, scratch *staging.Area, budget int64) (map[liveSelection]tableSnapshot, int64, error) {
 	var order []string
 	requests := make(map[string][]string)
 	for _, source := range sources {
@@ -102,7 +103,7 @@ func captureLive(ctx context.Context, reader *data.Reader, sources []Source, scr
 	return snapshots, budget - remaining, nil
 }
 
-func spoolWorkbook(ctx context.Context, excel data.LiveExcel, workbook string, tables []string, scratch string, remaining *int64, snapshots map[liveSelection]tableSnapshot) (capture data.LiveCapture, err error) {
+func spoolWorkbook(ctx context.Context, excel data.LiveExcel, workbook string, tables []string, scratch *staging.Area, remaining *int64, snapshots map[liveSelection]tableSnapshot) (capture data.LiveCapture, err error) {
 	writers := make(map[string]*snapshotWriter, len(tables))
 	defer func() {
 		for _, writer := range writers {
@@ -119,7 +120,7 @@ func spoolWorkbook(ctx context.Context, excel data.LiveExcel, workbook string, t
 				len(batch.Headers) > 16384 || batch.RowCount < 0 || batch.RowCount >= 1048576 {
 				return fmt.Errorf("invalid snapshot header for table %q", batch.Table)
 			}
-			file, err := os.CreateTemp(scratch, "excel-*.ndjson")
+			file, err := scratch.Create("excel-*.ndjson")
 			if err != nil {
 				return err
 			}

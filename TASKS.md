@@ -37,12 +37,13 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [ ] Carry source provenance through the tables into jobs that need it.
 - [x] Add a shared, byte-bounded RAM cache keyed by saved file contents and
   projection. Offer a fresh read and reuse identical imports within jobs.
-- [ ] Consolidate different projections of the same saved file into one
+- [x] Consolidate different projections of the same saved file into one
   source read. Each live workbook now has one snapshot per job.
 - [x] Spill the pipeline's table data to a byte-capped temporary database
   during import or transformation and remove it before publishing results.
-- [ ] Bound and measure query scratch, read/write buffers, and overall
-  working memory and disk during large and simultaneous jobs.
+- [x] Bound the pipeline's SQLite allocations, disposable files, and row
+  buffers. Measure process-tree RSS and scratch use on large sequential
+  and simultaneous jobs.
 
 ## Finished Office outputs
 

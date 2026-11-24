@@ -64,15 +64,28 @@ new. Relative source paths start at the job file's directory or `--inputs`.
 
 ## Storage and repeat runs
 
-The job reads each identical file projection once. The default SQLite
-workspace starts in memory and moves its loaded tables to disk as needed.
-The `storage` block can choose `auto`, `memory`, or `disk` and set
-`memory_bytes` and `disk_bytes`. The defaults are 64 MiB of database pages
-in memory and 512 MiB for the temporary database file. The companion removes
-the workspace before it publishes the results directory.
+The job opens each resolved saved file once. It streams each requested
+worksheet once and distributes its rows to all the projections that need
+them. Named tables on the same sheet share that scan. Large XLSX shared
+string tables use a disk-backed index. Small files in an MCP session can
+reuse cached projections after checking one content snapshot per file.
 
-The page limits cover the workspace database. Query scratch, Office file
-reader and writer buffers, and the total process memory are separate
-qualification targets. The pipeline receipt records the actual workspace
-mode, database size when staged on disk, and number of input projections
-read.
+The `storage` block can choose `auto`, `memory`, or `disk`. Set
+`memory_bytes` for the initial SQLite page budget and `disk_bytes` for
+the temporary workspace. The defaults are 64 MiB and 512 MiB. In `auto`, a
+full page budget moves the existing tables to disk. Sorts and temporary
+query tables can use disk in any mode. SQLite has a separate allocation
+limit that includes a 16 MiB reserve over the page budget. In disk mode,
+it uses at most 8 MiB of page cache in that calculation. The memory page
+budget accepts up to 1 GiB.
+
+The disk budget covers the temporary database, sort files, shared strings,
+and live snapshots together. CSV records and XLSX row data have a 4 MiB
+record limit. XLSX results stream into the final archive and split indexes
+stream one entry at a time. Published output files occupy their own space.
+The companion removes the temporary workspace before publishing.
+
+Receipts report `source_reads`, `worksheet_reads`, `scratch_peak_bytes`,
+and `sqlite_memory_limit_bytes`. The SQLite limit covers its engine memory.
+The [benchmark](../benchmarks/README.md#large-saved-inputs) also samples
+process-tree RSS to capture the Go runtime, parsers, cache, and runner.

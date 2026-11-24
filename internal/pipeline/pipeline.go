@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"officerelay/internal/data"
+	"officerelay/internal/staging"
 )
 
 type relation struct {
@@ -33,28 +34,29 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 	if len(spec.Sources) == 0 || len(spec.Outputs) == 0 {
 		return result, fmt.Errorf("a pipeline needs sources and outputs")
 	}
+	storage, err := spec.Storage.normalized()
+	if err != nil {
+		return result, err
+	}
 	target, targetVersion, err := checkLiveOutput(ctx, reader.Excel, spec)
 	if err != nil {
 		return result, err
 	}
-	scratch, err := os.MkdirTemp(stage, ".officerelay-data-")
+	scratch, err := staging.New(stage, storage.DiskBytes)
 	if err != nil {
 		return result, err
 	}
 	defer func() {
-		err = errors.Join(err, os.RemoveAll(scratch))
+		err = errors.Join(err, scratch.Close())
 	}()
-	path := filepath.Join(scratch, "tables.sqlite")
-	storage := spec.Storage
-	if storage.DiskBytes == 0 {
-		storage.DiskBytes = defaultWorkspaceDisk
-	}
+	previous := reader.Scratch
+	reader.Scratch = scratch
+	defer func() { reader.Scratch = previous }()
 	snapshots, snapshotBytes, err := captureLive(ctx, reader, spec.Sources, scratch, storage.DiskBytes-2*pageSize)
 	if err != nil {
 		return result, err
 	}
-	storage.DiskBytes -= snapshotBytes
-	store, err := openWorkspace(ctx, path, storage)
+	store, err := openWorkspace(ctx, scratch, storage)
 	if err != nil {
 		return result, err
 	}
@@ -64,9 +66,12 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 	run := engine{
 		store: store, reader: reader, named: make(map[string]relation), loaded: make(map[string]relation), snapshots: snapshots,
 	}
-	for _, source := range spec.Sources {
-		if err := run.load(ctx, inputs, source); err != nil {
-			return result, fmt.Errorf("source %q: %w", source.Name, err)
+	if err := run.loadSources(ctx, inputs, spec.Sources); err != nil {
+		return result, err
+	}
+	for _, snapshot := range snapshots {
+		if err := scratch.Remove(filepath.Base(snapshot.path)); err != nil {
+			return result, err
 		}
 	}
 	for _, step := range spec.Steps {
@@ -93,8 +98,10 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 	result.SourceReads = reader.Stats.SourceReads
 	result.Storage = store.mode()
 	result.SnapshotBytes = snapshotBytes
+	result.ScratchPeakBytes = scratch.Peak()
+	result.SQLiteLimitBytes = store.heapLimit(storage.Mode == "disk")
 	if store.disk {
-		info, err := os.Stat(path)
+		info, err := os.Stat(filepath.Join(scratch.Dir(), workspaceFileName))
 		if err != nil {
 			return result, err
 		}
@@ -103,53 +110,72 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 	return result, nil
 }
 
-func (run *engine) load(ctx context.Context, root string, source Source) error {
-	if err := run.available(source.Name); err != nil {
+func (run *engine) loadSources(ctx context.Context, root string, sources []Source) error {
+	var projections []data.Projection
+	parts := make([][]relation, len(sources))
+	for i, source := range sources {
+		if err := run.available(source.Name); err != nil {
+			return err
+		}
+		run.named[source.Name] = relation{}
+		var err error
+		parts[i], err = run.planSource(ctx, root, source, &projections)
+		if err != nil {
+			return fmt.Errorf("source %q: %w", source.Name, err)
+		}
+	}
+	if err := run.reader.ProjectAll(ctx, projections); err != nil {
 		return err
 	}
+	for i, source := range sources {
+		table := parts[i][0]
+		if len(parts[i]) > 1 {
+			var err error
+			table, err = run.appendTables(ctx, parts[i])
+			if err != nil {
+				return fmt.Errorf("source %q: %w", source.Name, err)
+			}
+		}
+		run.named[source.Name] = table
+	}
+	return nil
+}
+
+func (run *engine) planSource(ctx context.Context, root string, source Source, projections *[]data.Projection) ([]relation, error) {
 	if err := checkColumns(source.Columns); err != nil {
-		return err
+		return nil, err
 	}
 	if len(source.Files) == 0 {
-		return fmt.Errorf("no files were configured")
+		return nil, fmt.Errorf("no files were configured")
 	}
 	var parts []relation
 	for _, input := range source.Files {
 		headers, err := headerMap(source.Columns, input.Columns)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if input.Workbook != "" {
 			part, err := run.loadLive(ctx, input, source.Columns, headers)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			parts = append(parts, part)
 			continue
 		}
 		paths, err := inputPaths(root, input)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, path := range paths {
 			selection := data.Selection{Path: path, Sheet: input.Sheet, Table: input.Table}
-			part, err := run.loadFile(ctx, selection, source.Columns, headers)
+			part, err := run.planFile(ctx, selection, source.Columns, headers, projections)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			parts = append(parts, part)
 		}
 	}
-	if len(parts) == 1 {
-		run.named[source.Name] = parts[0]
-		return nil
-	}
-	table, err := run.appendTables(ctx, parts)
-	if err != nil {
-		return err
-	}
-	run.named[source.Name] = table
-	return nil
+	return parts, nil
 }
 
 func inputPaths(root string, input Input) ([]string, error) {
@@ -205,13 +231,9 @@ func headerMap(columns []Column, mappings map[string]string) ([]string, error) {
 	return headers, nil
 }
 
-func (run *engine) loadFile(ctx context.Context, selection data.Selection, columns []Column, headers []string) (relation, error) {
+func (run *engine) planFile(ctx context.Context, selection data.Selection, columns []Column, headers []string, projections *[]data.Projection) (relation, error) {
 	var err error
-	selection.Path, err = filepath.Abs(selection.Path)
-	if err != nil {
-		return relation{}, err
-	}
-	selection.Path, err = filepath.EvalSymlinks(selection.Path)
+	selection.Path, err = data.CanonicalPath(selection.Path)
 	if err != nil {
 		return relation{}, err
 	}
@@ -223,9 +245,18 @@ func (run *engine) loadFile(ctx context.Context, selection data.Selection, colum
 	if err != nil {
 		return relation{}, err
 	}
-	return run.loadProjection(ctx, string(key), columns, func(visit func(int, []string, data.Format) error) error {
-		return run.reader.ProjectSelection(ctx, selection, headers, visit)
+	if table, ok := run.loaded[string(key)]; ok {
+		return table, nil
+	}
+	table, err := run.newTable(ctx, columns)
+	if err != nil {
+		return relation{}, err
+	}
+	*projections = append(*projections, data.Projection{
+		Selection: selection, Columns: headers, Visit: run.insertRows(ctx, table),
 	})
+	run.loaded[string(key)] = table
+	return table, nil
 }
 
 func (run *engine) loadProjection(ctx context.Context, key string, columns []Column, read func(func(int, []string, data.Format) error) error) (relation, error) {
@@ -236,10 +267,18 @@ func (run *engine) loadProjection(ctx context.Context, key string, columns []Col
 	if err != nil {
 		return relation{}, err
 	}
-	insert := table.insert() + " VALUES (" + placeholders(len(columns)) + ")"
-	err = read(func(_ int, row []string, format data.Format) error {
-		values := make([]any, len(columns))
-		for i, col := range columns {
+	if err := read(run.insertRows(ctx, table)); err != nil {
+		return relation{}, err
+	}
+	run.loaded[key] = table
+	return table, nil
+}
+
+func (run *engine) insertRows(ctx context.Context, table relation) func(int, []string, data.Format) error {
+	insert := table.insert() + " VALUES (" + placeholders(len(table.columns)) + ")"
+	values := make([]any, len(table.columns))
+	return func(_ int, row []string, format data.Format) error {
+		for i, col := range table.columns {
 			value, err := col.parse(row[i], format)
 			if err != nil {
 				return err
@@ -247,12 +286,7 @@ func (run *engine) loadProjection(ctx context.Context, key string, columns []Col
 			values[i] = value
 		}
 		return run.store.exec(ctx, insert, values...)
-	})
-	if err != nil {
-		return relation{}, err
 	}
-	run.loaded[key] = table
-	return table, nil
 }
 
 func (run *engine) appendTables(ctx context.Context, inputs []relation) (relation, error) {

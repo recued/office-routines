@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "catalog_rows": 8000,
+  "product_text_bytes": 224,
+  "memory_bytes": 1048576,
+  "disk_bytes": 134217728,
+  "cases": {
+    "initial": {"transactions": 50000, "catalog_origin": ["B", 3], "price_offset": 11},
+    "repeat": {"transactions": 60000, "catalog_origin": ["C", 5], "price_offset": 179}
+  }
+}

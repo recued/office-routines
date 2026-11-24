@@ -165,6 +165,28 @@ func TestSpillDuringImportPreservesRows(t *testing.T) {
 	checkCSV(t, filepath.Join(output, "events.csv"), expected)
 }
 
+func TestXLSXExportPreservesEscapedTextInExcel(t *testing.T) {
+	input, output := t.TempDir(), t.TempDir()
+	value := "0010 literal _x0001_ control \x01\r & <note>"
+	write(t, filepath.Join(input, "notes.csv"), "Note\n\""+value+"\"\n")
+	_, err := Run(t.Context(), &data.Reader{}, Spec{
+		Sources: []Source{{Name: "notes", Columns: []Column{{Name: "Note", Type: "text"}}, Files: []Input{{Path: "notes.csv"}}}},
+		Outputs: []Output{{Table: "notes", File: "notes.xlsx"}},
+	}, input, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenFile(filepath.Join(output, "notes.xlsx"), excelize.Options{RawCellValue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	text, err := book.GetCellValue("Sheet1", "A2")
+	if err != nil || text != value {
+		t.Fatalf("expected untruncated text %q, got %q and %v", value, text, err)
+	}
+}
+
 func makeCatalog(t *testing.T, path string) {
 	t.Helper()
 	book := excelize.NewFile()

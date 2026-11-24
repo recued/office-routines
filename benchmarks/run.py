@@ -212,6 +212,7 @@ def compare_exports(cli, inputs, output):
 
 
 def combine_files(cli, inputs, output):
+    before = cli.calls
     catalog = inputs / "catalog.xlsx"
     region = xlsx_table_range(catalog, "StockCatalog")
     anchor = region.split(":", 1)[0]
@@ -250,6 +251,7 @@ def combine_files(cli, inputs, output):
         write_csv(directory / name, SUMMARY_HEADER, [row])
         groups.append({"key": [row[0]], "file": name, "rows": 1})
     (directory / "groups.json").write_text(json.dumps({"keys": ["branch"], "files": groups}), encoding="utf-8")
+    return {"catalog_rows": len(keys), "officecli_calls": cli.calls - before}
 
 
 def money(cents):

@@ -2,11 +2,13 @@ package ooxml
 
 import (
 	"archive/zip"
-	"encoding/xml"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
+
+	"officerelay/internal/staging"
 )
 
 type ExcelTable struct {
@@ -15,91 +17,173 @@ type ExcelTable struct {
 	Totals int
 }
 
-// FindExcelTable resolves the table through its worksheet's relationships.
-// It reads metadata parts while the data reader streams worksheet rows.
-func FindExcelTable(file, sheet, name string) (ExcelTable, error) {
-	doc, err := open(file)
-	if err != nil {
-		return ExcelTable{}, err
-	}
-	defer doc.file.Close()
-	return doc.findExcelTable(sheet, name)
+type tableDefinition struct {
+	Name        string `xml:"name,attr"`
+	DisplayName string `xml:"displayName,attr"`
+	Range       string `xml:"ref,attr"`
+	Headers     *int   `xml:"headerRowCount,attr"`
+	Totals      int    `xml:"totalsRowCount,attr"`
 }
 
-// FindExcelTableIn resolves table metadata in an already captured workbook.
-func FindExcelTableIn(file io.ReaderAt, size int64, sheet, name string) (ExcelTable, error) {
+type worksheet struct {
+	name string
+	part string
+}
+
+// Workbook retains only ZIP and workbook metadata until a requested sheet
+// is streamed. The caller owns the source ReaderAt.
+type Workbook struct {
+	doc        *document
+	sheets     []worksheet
+	tables     map[string][]tableDefinition
+	sharedPart string
+	shared     *sharedStrings
+	Date1904   bool
+}
+
+func OpenWorkbook(file io.ReaderAt, size int64) (*Workbook, error) {
 	archive, err := zip.NewReader(file, size)
 	if err != nil {
-		return ExcelTable{}, err
+		return nil, err
 	}
 	doc, err := indexParts(archive.File)
 	if err != nil {
-		return ExcelTable{}, err
+		return nil, err
 	}
-	return doc.findExcelTable(sheet, name)
-}
-
-func (doc *document) findExcelTable(sheet, name string) (ExcelTable, error) {
-	var result ExcelTable
-	const workbook = "xl/workbook.xml"
-	var book struct {
+	doc.decodeLimit = staging.RecordBytes
+	workbook := "xl/workbook.xml"
+	if doc.parts["_rels/.rels"] != nil {
+		links, err := doc.relationships("")
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			if strings.HasSuffix(link.kind, "/officeDocument") {
+				workbook = link.part
+				break
+			}
+		}
+	}
+	var metadata struct {
+		Properties struct {
+			Date1904 bool `xml:"date1904,attr"`
+		} `xml:"workbookPr"`
 		Sheets []struct {
 			Name string `xml:"name,attr"`
-			Ref  string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
+			Ref  string `xml:"id,attr"`
 		} `xml:"sheets>sheet"`
 	}
-	if err := doc.decode(workbook, &book); err != nil {
-		return result, err
+	if err := doc.decode(workbook, &metadata); err != nil {
+		return nil, err
 	}
 	links, err := doc.relationships(workbook)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-	for _, worksheet := range book.Sheets {
-		if sheet != "" && !strings.EqualFold(worksheet.Name, sheet) {
+	book := &Workbook{doc: doc, Date1904: metadata.Properties.Date1904, tables: make(map[string][]tableDefinition)}
+	for _, sheet := range metadata.Sheets {
+		if link, ok := links[sheet.Ref]; ok && strings.HasSuffix(link.kind, "/worksheet") {
+			book.sheets = append(book.sheets, worksheet{name: sheet.Name, part: link.part})
+		}
+	}
+	for _, link := range links {
+		if strings.HasSuffix(link.kind, "/sharedStrings") {
+			book.sharedPart = link.part
+			break
+		}
+	}
+	return book, nil
+}
+
+func (book *Workbook) Close() error {
+	if book.shared == nil {
+		return nil
+	}
+	return book.shared.close()
+}
+
+func (book *Workbook) Sheet(name string) (string, error) {
+	sheet, err := book.worksheet(name)
+	return sheet.name, err
+}
+
+func (book *Workbook) worksheet(name string) (worksheet, error) {
+	for _, sheet := range book.sheets {
+		if strings.EqualFold(sheet.name, name) {
+			return sheet, nil
+		}
+	}
+	return worksheet{}, fmt.Errorf("Excel worksheet %q is missing", name)
+}
+
+func (book *Workbook) Table(sheet, name string) (ExcelTable, error) {
+	var found ExcelTable
+	for _, worksheet := range book.sheets {
+		if sheet != "" && !strings.EqualFold(worksheet.name, sheet) {
 			continue
 		}
-		part, err := links.target(worksheet.Ref)
+		tables, err := book.tableDefinitions(worksheet)
 		if err != nil {
-			return result, err
+			return found, err
 		}
-		relsPart := path.Join(path.Dir(part), "_rels", path.Base(part)+".rels")
-		if _, exists := doc.parts[relsPart]; !exists {
-			continue
-		}
-		rels, err := doc.relationships(part)
-		if err != nil {
-			return result, err
-		}
-		for _, link := range rels {
-			if !strings.HasSuffix(link.kind, "/table") {
-				continue
-			}
-			var table struct {
-				XMLName     xml.Name `xml:"table"`
-				Name        string   `xml:"name,attr"`
-				DisplayName string   `xml:"displayName,attr"`
-				Range       string   `xml:"ref,attr"`
-				Headers     *int     `xml:"headerRowCount,attr"`
-				Totals      int      `xml:"totalsRowCount,attr"`
-			}
-			if err := doc.decode(link.part, &table); err != nil {
-				return result, err
-			}
+		for _, table := range tables {
 			if !strings.EqualFold(table.Name, name) && !strings.EqualFold(table.DisplayName, name) {
 				continue
 			}
-			if result.Sheet != "" {
-				return result, fmt.Errorf("named Excel table %q is ambiguous", name)
+			if found.Sheet != "" {
+				return found, fmt.Errorf("named Excel table %q is ambiguous", name)
 			}
 			if (table.Headers != nil && *table.Headers != 1) || table.Totals < 0 {
-				return result, fmt.Errorf("named Excel table %q requires one header row and valid bounds", name)
+				return found, fmt.Errorf("named Excel table %q requires one header row and valid bounds", name)
 			}
-			result = ExcelTable{Sheet: worksheet.Name, Range: table.Range, Totals: table.Totals}
+			found = ExcelTable{Sheet: worksheet.name, Range: table.Range, Totals: table.Totals}
 		}
 	}
-	if result.Sheet == "" {
-		return result, fmt.Errorf("named Excel table %q is missing", name)
+	if found.Sheet == "" {
+		return found, fmt.Errorf("named Excel table %q is missing", name)
 	}
-	return result, nil
+	return found, nil
+}
+
+func (book *Workbook) tableDefinitions(sheet worksheet) ([]tableDefinition, error) {
+	if tables, found := book.tables[sheet.name]; found {
+		return tables, nil
+	}
+	var tables []tableDefinition
+	relsPart := path.Join(path.Dir(sheet.part), "_rels", path.Base(sheet.part)+".rels")
+	if book.doc.parts[relsPart] != nil {
+		links, err := book.doc.relationships(sheet.part)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			if !strings.HasSuffix(link.kind, "/table") {
+				continue
+			}
+			var table tableDefinition
+			if err := book.doc.decode(link.part, &table); err != nil {
+				return nil, err
+			}
+			tables = append(tables, table)
+		}
+	}
+	book.tables[sheet.name] = tables
+	return tables, nil
+}
+
+func FindExcelTable(file, sheet, name string) (ExcelTable, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return ExcelTable{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ExcelTable{}, err
+	}
+	book, err := OpenWorkbook(f, info.Size())
+	if err != nil {
+		return ExcelTable{}, err
+	}
+	return book.Table(sheet, name)
 }
