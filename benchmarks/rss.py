@@ -19,9 +19,10 @@ def workbook_resident(path):
 
 
 class PeakRSS:
-    def __init__(self, resident=None):
+    def __init__(self, resident=None, additional=()):
         self.root = psutil.Process(os.getpid())
         self.resident = resident
+        self.additional = additional
         self.stop = Event()
         self.worker = Thread(target=self._sample_loop)
         self.peak = 0
@@ -32,6 +33,10 @@ class PeakRSS:
         processes[self.root.pid] = self.root
         if self.resident is not None and self.resident.is_running():
             processes[self.resident.pid] = self.resident
+        for root in self.additional:
+            if root.is_running():
+                processes[root.pid] = root
+                processes.update((p.pid, p) for p in root.children(recursive=True))
         rss = 0
         for process in processes.values():
             try:

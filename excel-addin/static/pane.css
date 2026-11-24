@@ -1,0 +1,16 @@
+:root {
+    color-scheme: light dark;
+    font: 15px system-ui, sans-serif;
+}
+
+main {
+    max-width: 26rem;
+    margin: 1.5rem auto;
+    padding: 0 0.75rem;
+}
+
+h1 { font-size: 1.4rem; }
+form { display: grid; gap: 0.55rem; }
+input, button { font: inherit; padding: 0.45rem 0.6rem; }
+input { min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }

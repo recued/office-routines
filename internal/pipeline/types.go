@@ -36,27 +36,48 @@ type Source struct {
 }
 
 type Input struct {
-	Path    string            `json:"path"`
-	Glob    string            `json:"glob,omitempty"`
-	Sheet   string            `json:"sheet,omitempty"`
-	Table   string            `json:"table,omitempty"`
-	Columns map[string]string `json:"columns,omitempty"`
+	Path       string            `json:"path,omitempty"`
+	Glob       string            `json:"glob,omitempty"`
+	Sheet      string            `json:"sheet,omitempty"`
+	Table      string            `json:"table,omitempty"`
+	Workbook   string            `json:"workbook,omitempty"`
+	DateSystem string            `json:"date_system,omitempty"`
+	Columns    map[string]string `json:"columns,omitempty"`
 }
 
 type Output struct {
-	Table   string   `json:"table"`
-	File    string   `json:"file,omitempty"`
-	SplitBy []string `json:"split_by,omitempty"`
-	Folder  string   `json:"folder,omitempty"`
-	Format  string   `json:"format,omitempty"`
+	Table   string      `json:"table"`
+	File    string      `json:"file,omitempty"`
+	SplitBy []string    `json:"split_by,omitempty"`
+	Folder  string      `json:"folder,omitempty"`
+	Format  string      `json:"format,omitempty"`
+	Live    *LiveTarget `json:"live,omitempty"`
+}
+
+type LiveTarget struct {
+	Workbook string            `json:"workbook"`
+	Table    string            `json:"table"`
+	Keys     []string          `json:"keys"`
+	Columns  map[string]string `json:"columns,omitempty"`
+}
+
+func (spec Spec) HasLiveOutput() bool {
+	for _, output := range spec.Outputs {
+		if output.Live != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type Result struct {
-	Rows        int    `json:"rows"`
-	Files       int    `json:"files"`
-	SourceReads int    `json:"source_reads"`
-	Storage     string `json:"storage"`
-	DiskBytes   int64  `json:"staging_bytes"`
+	Rows          int             `json:"rows"`
+	Files         int             `json:"files"`
+	SourceReads   int             `json:"source_reads"`
+	Storage       string          `json:"storage"`
+	DiskBytes     int64           `json:"staging_bytes"`
+	SnapshotBytes int64           `json:"live_snapshot_bytes,omitempty"`
+	Live          *data.LiveWrite `json:"live,omitempty"`
 }
 
 func checkColumns(columns []Column) error {

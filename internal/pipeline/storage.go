@@ -14,7 +14,10 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const pageSize = 4096
+const (
+	pageSize             = 4096
+	defaultWorkspaceDisk = 512 << 20
+)
 
 type Storage struct {
 	Mode        string `json:"mode,omitempty"`
@@ -43,7 +46,7 @@ func openWorkspace(ctx context.Context, path string, options Storage) (*workspac
 		options.MemoryBytes = 64 << 20
 	}
 	if options.DiskBytes == 0 {
-		options.DiskBytes = 512 << 20
+		options.DiskBytes = defaultWorkspaceDisk
 	}
 	if options.MemoryBytes < 2*pageSize || options.DiskBytes < 2*pageSize {
 		return nil, fmt.Errorf("workspace quotas must fit at least two database pages")

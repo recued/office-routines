@@ -126,6 +126,8 @@ the value of keeping parsed data in memory.
 Extend the same tasks with larger, independently generated cases and measure
 temporary disk high-water usage. Compare initial setup and repeat effort on
 real jobs with their current OfficeCLI scripts or Power Query workflows.
-The native Excel lane needs an open workbook with unsaved inputs, a write and
-fresh readback, and reconnect invalidation. Use a freshly saved snapshot for
-the comparable OfficeCLI file route and record the save and reopen steps.
+The [desktop Excel fixture](../docs/live-excel.md#check-against-the-saved-file-route)
+compares the same exports from a connected catalog and a matched saved input.
+It also checks a keyed report write with a fresh snapshot and checks the
+saved report independently after Excel Save. Record the desktop results
+alongside the separate saved-file receipts.

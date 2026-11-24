@@ -1,4 +1,4 @@
-// Package pipeline executes declarative table operations over saved inputs.
+// Package pipeline executes declarative table operations over saved and live inputs.
 package pipeline
 
 import (
@@ -20,17 +20,22 @@ type relation struct {
 }
 
 type engine struct {
-	store  *workspace
-	reader *data.Reader
-	named  map[string]relation
-	loaded map[string]relation
-	nextID int
+	store     *workspace
+	reader    *data.Reader
+	named     map[string]relation
+	loaded    map[string]relation
+	snapshots map[liveSelection]tableSnapshot
+	nextID    int
 }
 
 // Run writes and checks the configured outputs in a private staging directory.
 func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage string) (result Result, err error) {
 	if len(spec.Sources) == 0 || len(spec.Outputs) == 0 {
 		return result, fmt.Errorf("a pipeline needs sources and outputs")
+	}
+	target, targetVersion, err := checkLiveOutput(ctx, reader.Excel, spec)
+	if err != nil {
+		return result, err
 	}
 	scratch, err := os.MkdirTemp(stage, ".officerelay-data-")
 	if err != nil {
@@ -40,7 +45,16 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 		err = errors.Join(err, os.RemoveAll(scratch))
 	}()
 	path := filepath.Join(scratch, "tables.sqlite")
-	store, err := openWorkspace(ctx, path, spec.Storage)
+	storage := spec.Storage
+	if storage.DiskBytes == 0 {
+		storage.DiskBytes = defaultWorkspaceDisk
+	}
+	snapshots, snapshotBytes, err := captureLive(ctx, reader, spec.Sources, scratch, storage.DiskBytes-2*pageSize)
+	if err != nil {
+		return result, err
+	}
+	storage.DiskBytes -= snapshotBytes
+	store, err := openWorkspace(ctx, path, storage)
 	if err != nil {
 		return result, err
 	}
@@ -48,7 +62,7 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 		err = errors.Join(err, store.close())
 	}()
 	run := engine{
-		store: store, reader: reader, named: make(map[string]relation), loaded: make(map[string]relation),
+		store: store, reader: reader, named: make(map[string]relation), loaded: make(map[string]relation), snapshots: snapshots,
 	}
 	for _, source := range spec.Sources {
 		if err := run.load(ctx, inputs, source); err != nil {
@@ -61,6 +75,14 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 		}
 	}
 	for _, output := range spec.Outputs {
+		if target != nil {
+			write, err := run.patchLive(ctx, output.Table, *target, targetVersion)
+			if err != nil {
+				return result, err
+			}
+			result.Live, result.Rows = &write, write.Rows
+			break
+		}
 		files, rows, err := run.export(ctx, stage, output)
 		if err != nil {
 			return result, fmt.Errorf("output from %q: %w", output.Table, err)
@@ -70,6 +92,7 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 	}
 	result.SourceReads = reader.Stats.SourceReads
 	result.Storage = store.mode()
+	result.SnapshotBytes = snapshotBytes
 	if store.disk {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -92,11 +115,19 @@ func (run *engine) load(ctx context.Context, root string, source Source) error {
 	}
 	var parts []relation
 	for _, input := range source.Files {
-		paths, err := inputPaths(root, input)
+		headers, err := headerMap(source.Columns, input.Columns)
 		if err != nil {
 			return err
 		}
-		headers, err := headerMap(source.Columns, input.Columns)
+		if input.Workbook != "" {
+			part, err := run.loadLive(ctx, input, source.Columns, headers)
+			if err != nil {
+				return err
+			}
+			parts = append(parts, part)
+			continue
+		}
+		paths, err := inputPaths(root, input)
 		if err != nil {
 			return err
 		}
@@ -192,7 +223,13 @@ func (run *engine) loadFile(ctx context.Context, selection data.Selection, colum
 	if err != nil {
 		return relation{}, err
 	}
-	if table, ok := run.loaded[string(key)]; ok {
+	return run.loadProjection(ctx, string(key), columns, func(visit func(int, []string, data.Format) error) error {
+		return run.reader.ProjectSelection(ctx, selection, headers, visit)
+	})
+}
+
+func (run *engine) loadProjection(ctx context.Context, key string, columns []Column, read func(func(int, []string, data.Format) error) error) (relation, error) {
+	if table, ok := run.loaded[key]; ok {
 		return table, nil
 	}
 	table, err := run.newTable(ctx, columns)
@@ -200,7 +237,7 @@ func (run *engine) loadFile(ctx context.Context, selection data.Selection, colum
 		return relation{}, err
 	}
 	insert := table.insert() + " VALUES (" + placeholders(len(columns)) + ")"
-	err = run.reader.ProjectSelection(ctx, selection, headers, func(_ int, row []string, format data.Format) error {
+	err = read(func(_ int, row []string, format data.Format) error {
 		values := make([]any, len(columns))
 		for i, col := range columns {
 			value, err := col.parse(row[i], format)
@@ -214,7 +251,7 @@ func (run *engine) loadFile(ctx context.Context, selection data.Selection, colum
 	if err != nil {
 		return relation{}, err
 	}
-	run.loaded[string(key)] = table
+	run.loaded[key] = table
 	return table, nil
 }
 

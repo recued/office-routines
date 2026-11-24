@@ -165,13 +165,21 @@ func walk(ctx context.Context, next func() ([]string, error), visit func(int, []
 }
 
 func projectSelection(ctx context.Context, selection Selection, snapshot *bytes.Reader, columns []string, visit func(int, []string, Format) error) error {
+	return ProjectRows(selection.Path, columns, func(accept func(int, []string, Format) error) error {
+		return selectedRows(ctx, selection, snapshot, accept)
+	}, visit)
+}
+
+// ProjectRows applies the saved-file header and blank-row rules to any
+// ordered snapshot that starts with a header row.
+func ProjectRows(label string, columns []string, read func(func(int, []string, Format) error) error, visit func(int, []string, Format) error) error {
 	for _, column := range columns {
 		if column == "" {
-			return fmt.Errorf("%s: each projected column needs a header", selection.Path)
+			return fmt.Errorf("%s: each projected column needs a header", label)
 		}
 	}
 	var indexes []int
-	err := selectedRows(ctx, selection, snapshot, func(number int, row []string, format Format) error {
+	err := read(func(number int, row []string, format Format) error {
 		if number == 1 {
 			if len(row) > 0 {
 				row[0] = strings.TrimPrefix(row[0], "\ufeff")
@@ -197,10 +205,10 @@ func projectSelection(ctx context.Context, selection Selection, snapshot *bytes.
 		return visit(number, values, format)
 	})
 	if err != nil {
-		return fmt.Errorf("%s: %w", selection.Path, err)
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	if indexes == nil {
-		return fmt.Errorf("%s: missing header row", selection.Path)
+		return fmt.Errorf("%s: missing header row", label)
 	}
 	return nil
 }

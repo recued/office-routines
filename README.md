@@ -2,9 +2,9 @@
 
 OfficeRelay is an independent, MIT-licensed Go companion for repeatable jobs
 that combine several data sources and produce editable Office files. It uses
-an installed OfficeCLI for compatible commands and template edits. A planned
-Office.js adapter will let the same table operations use an open Excel
-workbook.
+an installed OfficeCLI for compatible commands and template edits. The
+[optional Excel add-in](docs/live-excel.md) connects open workbooks to the
+same pipeline jobs.
 
 ## Build and use the wrapper
 
@@ -79,6 +79,9 @@ Call `officerelay_run_job` with the `job_path` and optionally with
 `input_directory`, `output_path`, and `fresh`. It returns the same verified
 receipt as `job run`. Use a new output path per run. The MCP process runs one
 job at a time under the local account that starts it.
+
+For live tables, give `job mcp` the connection file produced by `job serve`
+using `--excel`. The same flag enables live tables in `job run`.
 
 The MCP process retains parsed projections of small saved inputs in a 16 MiB
 RAM cache. It checks the file contents before replaying a projection with

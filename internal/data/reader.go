@@ -16,12 +16,16 @@ type ReadStats struct {
 	SourceReads    int `json:"source_reads"`
 	SavedSnapshots int `json:"saved_snapshots"`
 	CacheHits      int `json:"cache_hits"`
+	LiveSnapshots  int `json:"live_snapshots,omitempty"`
+	LiveTables     int `json:"live_tables,omitempty"`
+	OfficeSyncs    int `json:"office_syncs,omitempty"`
 }
 
 // Reader belongs to a single job. Its cache may be shared by other jobs.
 type Reader struct {
 	Cache *Cache
 	Fresh bool
+	Excel LiveExcel
 	Stats ReadStats
 }
 

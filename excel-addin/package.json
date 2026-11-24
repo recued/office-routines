@@ -1,0 +1,15 @@
+{
+  "name": "officerelay-excel-addin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc && node copy-assets.mjs",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": {
+    "@types/office-js": "1.0.618",
+    "typescript": "5.9.3"
+  }
+}

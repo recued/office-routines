@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"officerelay/internal/data"
+	"officerelay/internal/liveexcel"
 	"officerelay/internal/officecli"
 	"officerelay/internal/pipeline"
 	"officerelay/internal/publish"
@@ -31,11 +32,11 @@ type Receipt struct {
 type Options struct {
 	JobPath        string `json:"job_path" jsonschema:"Path to a versioned OfficeRelay job JSON file"`
 	InputDirectory string `json:"input_directory,omitempty" jsonschema:"Directory for relative input paths. Defaults to the job file's parent directory"`
-	OutputPath     string `json:"output_path,omitempty" jsonschema:"New file or results directory. Defaults to the job's configured output"`
+	OutputPath     string `json:"output_path,omitempty" jsonschema:"New file or directory for saved outputs. Defaults to the job's configured output"`
 	Fresh          bool   `json:"fresh,omitempty" jsonschema:"Read and parse saved inputs again even if their contents match a cached projection"`
 }
 
-func Run(ctx context.Context, options Options, cache *data.Cache) (Receipt, error) {
+func Run(ctx context.Context, options Options, cache *data.Cache, excelConnection string) (Receipt, error) {
 	var receipt Receipt
 	jobPath, inputDirectory, outputPath := options.JobPath, options.InputDirectory, options.OutputPath
 	if err := ctx.Err(); err != nil {
@@ -66,13 +67,18 @@ func Run(ctx context.Context, options Options, cache *data.Cache) (Receipt, erro
 	if inputDirectory == "" {
 		inputDirectory = filepath.Dir(jobPath)
 	}
-	if outputPath == "" {
-		if header.Output == "" {
-			return receipt, fmt.Errorf("job requires an output path")
-		}
+	if outputPath == "" && header.Output != "" {
 		outputPath = relativeTo(filepath.Dir(jobPath), header.Output)
 	}
+	if outputPath == "" && header.Kind != "pipeline" {
+		return receipt, fmt.Errorf("job requires an output path")
+	}
 	reader := &data.Reader{Cache: cache, Fresh: options.Fresh}
+	if excelConnection != "" {
+		conn := liveexcel.NewClient(excelConnection)
+		defer conn.Close()
+		reader.Excel = conn
+	}
 	client := &officecli.Client{}
 	var count int
 	var pipelineResult *pipeline.Result
@@ -117,12 +123,26 @@ func Run(ctx context.Context, options Options, cache *data.Cache) (Receipt, erro
 			return receipt, err
 		}
 		var result pipeline.Result
-		if err := writeBundle(ctx, outputPath, func(stage string) error {
-			var err error
-			result, err = pipeline.Run(ctx, reader, spec, inputDirectory, stage)
-			return err
-		}); err != nil {
-			return receipt, err
+		if spec.HasLiveOutput() {
+			if outputPath != "" {
+				return receipt, fmt.Errorf("a live output uses the workbook and table in the job")
+			}
+			result, err = pipeline.Run(ctx, reader, spec, inputDirectory, "")
+			if err != nil {
+				return receipt, err
+			}
+			outputPath = result.Live.Workbook + "/" + result.Live.Table
+		} else {
+			if outputPath == "" {
+				return receipt, fmt.Errorf("job requires an output path")
+			}
+			if err := writeBundle(ctx, outputPath, func(stage string) error {
+				var err error
+				result, err = pipeline.Run(ctx, reader, spec, inputDirectory, stage)
+				return err
+			}); err != nil {
+				return receipt, err
+			}
 		}
 		count, pipelineResult = result.Rows, &result
 	default:

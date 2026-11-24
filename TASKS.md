@@ -37,8 +37,8 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [ ] Carry source provenance through the tables into jobs that need it.
 - [x] Add a shared, byte-bounded RAM cache keyed by saved file contents and
   projection. Offer a fresh read and reuse identical imports within jobs.
-- [ ] Consolidate different projections of the same file into one source
-  read, and apply job snapshot semantics to live Excel sources.
+- [ ] Consolidate different projections of the same saved file into one
+  source read. Each live workbook now has one snapshot per job.
 - [x] Spill the pipeline's table data to a byte-capped temporary database
   during import or transformation and remove it before publishing results.
 - [ ] Bound and measure query scratch, read/write buffers, and overall
@@ -57,10 +57,10 @@ binary and choose a saved job for work they currently script or repeat by hand.
 
 ## Live Excel
 
-- [ ] Implement an optional TypeScript Office.js add-in and a workbook-bound
-  connection to the Go companion. Run the same supported table jobs against
-  a reconnected workbook and a saved file.
-- [ ] Take a fresh live snapshot at the beginning of a job. Invalidate
+- [x] Implement an optional TypeScript Office.js add-in and a workbook-bound
+  connection to the Go companion. Exercise mixed-source jobs and keyed
+  writes with simulated Office hosts and the real transport.
+- [x] Take a fresh live snapshot at the beginning of a job. Invalidate
   affected data on edits, recalculation, a write, or connection loss.
 - [ ] Qualify supported desktop Office versions with two open workbooks,
   unsolicited changes, large-range reads, and an unattended run with Excel

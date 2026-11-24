@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OfficeRelay</title>
+    <link rel="stylesheet" href="/pane.css">
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <script src="/pane.js" type="module"></script>
+</head>
+<body>
+    <main>
+        <h1>OfficeRelay</h1>
+        <form id="connection" autocomplete="off">
+            <label for="workbook">Workbook alias</label>
+            <input id="workbook" maxlength="48" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,47}" required>
+            <label for="pair-code">Pairing code</label>
+            <input id="pair-code" type="password" required>
+            <div class="actions">
+                <button id="connect" disabled>Connect</button>
+                <button id="disconnect" type="button" disabled>Disconnect</button>
+            </div>
+        </form>
+        <p id="status" role="status">Waiting for Excel…</p>
+        <p>Keep this pane open while jobs use the workbook.</p>
+    </main>
+</body>
+</html>
