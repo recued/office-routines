@@ -132,6 +132,36 @@ func TestDiskQuotaAndExactDecimalRejection(t *testing.T) {
 	}
 }
 
+func TestGroupedTotalsRejectOnlyAnOutOfRangeFinalSum(t *testing.T) {
+	root := t.TempDir()
+	input := filepath.Join(root, "amounts.csv")
+	var spec Spec
+	if err := json.Unmarshal([]byte(`{
+		"sources":[{"name":"amounts","files":[{"path":"amounts.csv"}],"columns":[
+			{"name":"bucket","type":"text"}, {"name":"count","type":"integer","nullable":true},
+			{"name":"amount","type":"decimal","scale":2,"nullable":true}]}],
+		"steps":[{"name":"totals","op":"group","input":"amounts","by":["bucket"],"totals":[
+			{"name":"count","op":"sum","column":"count"},{"name":"amount","op":"sum","column":"amount"}]}],
+		"outputs":[{"table":"totals","file":"totals.csv"}]
+	}`), &spec); err != nil {
+		t.Fatal(err)
+	}
+	stage := t.TempDir()
+	const large = "bucket,count,amount\nA,9223372036854775807,92233720368547758.07\nA,1,0.01\n"
+	write(t, input, large+"A,-1,-0.01\nB,-9223372036854775808,-92233720368547758.08\nB,-1,-0.01\nB,1,0.01\nEmpty,,\n")
+	if _, err := Run(t.Context(), &data.Reader{}, spec, root, stage); err != nil {
+		t.Fatal(err)
+	}
+	checkCSV(t, filepath.Join(stage, "totals.csv"), [][]string{
+		{"bucket", "count", "amount"}, {"A", "9223372036854775807", "92233720368547758.07"},
+		{"B", "-9223372036854775808", "-92233720368547758.08"}, {"Empty", "0", "0.00"},
+	})
+	write(t, input, large)
+	if _, err := Run(t.Context(), &data.Reader{}, spec, root, t.TempDir()); err == nil || !strings.Contains(err.Error(), "group total exceeds the exact 64-bit range") {
+		t.Fatalf("expected final total overflow, got %v", err)
+	}
+}
+
 func TestSpillDuringImportPreservesRows(t *testing.T) {
 	root, output := t.TempDir(), t.TempDir()
 	var input strings.Builder

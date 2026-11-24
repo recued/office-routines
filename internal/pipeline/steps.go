@@ -302,7 +302,7 @@ func (run *engine) group(ctx context.Context, spec groupStep) (relation, error) 
 				return relation{}, fmt.Errorf("sum requires an integer or decimal column")
 			}
 			col.Type, col.Scale = source.Type, source.Scale
-			selects = append(selects, "COALESCE(SUM("+columnRef("", index)+"),0)")
+			selects = append(selects, "exact_sum("+columnRef("", index)+")")
 		default:
 			return relation{}, fmt.Errorf("unknown total operation %q", total.Op)
 		}

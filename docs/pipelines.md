@@ -66,7 +66,8 @@ named result.
   or `last`.
 - `group` takes an `input`, optional key columns in `by`, and named
   `totals`. Use `count` for rows and `sum` with an integer or decimal column.
-  An empty `by` produces a grand total.
+  An empty `by` produces a grand total. Sums are exact and use the declared
+  scale. A total outside the 64-bit range stops the job.
 
 Use `outputs` to save a named table to a `file` ending in `.xlsx` or `.csv`.
 A split output specifies `folder`, `format`, and `split_by` columns. Its

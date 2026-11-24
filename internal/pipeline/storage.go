@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
+	"math/big"
 	"net/url"
 	"strconv"
 	"sync/atomic"
@@ -96,7 +98,7 @@ func (store *workspace) heapLimit(disk bool) int64 {
 func (store *workspace) connect(ctx context.Context, disk bool) (*sql.DB, *sql.Conn, error) {
 	db, err := driver.Open(store.dsn(disk), func(conn *sqlite.Conn) error {
 		conn.Limit(sqlite.LIMIT_LENGTH, staging.RecordBytes)
-		return nil
+		return conn.CreateAggregateFunction("exact_sum", 1, sqlite.DETERMINISTIC|sqlite.INNOCUOUS, exactSum)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -138,6 +140,20 @@ func (store *workspace) connect(ctx context.Context, disk bool) (*sql.DB, *sql.C
 		return fail(fmt.Errorf("workspace already exceeds the configured quota"))
 	}
 	return db, conn, nil
+}
+
+// Widen the accumulator so intermediate overflow cannot reject a final total
+// that fits the declared 64-bit column. SQLite coerces a null input to zero.
+func exactSum(ctx *sqlite.Context, rows iter.Seq[[]sqlite.Value]) {
+	var sum, term big.Int
+	for row := range rows {
+		sum.Add(&sum, term.SetInt64(row[0].Int64()))
+	}
+	if !sum.IsInt64() {
+		ctx.ResultError(errors.New("group total exceeds the exact 64-bit range"))
+		return
+	}
+	ctx.ResultInt64(sum.Int64())
 }
 
 func (store *workspace) limitError(err error) error {
