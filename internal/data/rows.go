@@ -1,6 +1,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -30,37 +31,47 @@ type Format struct {
 // Rows visits the physical rows of a CSV or an XLSX worksheet in order.
 // A workbook read returns its saved cell values.
 func Rows(ctx context.Context, path, sheet string, visit func(int, []string) error) error {
-	return selectedRows(ctx, Selection{Path: path, Sheet: sheet}, func(row int, values []string, _ Format) error {
+	return selectedRows(ctx, Selection{Path: path, Sheet: sheet}, nil, func(row int, values []string, _ Format) error {
 		return visit(row, values)
 	})
 }
 
-func selectedRows(ctx context.Context, selection Selection, visit func(int, []string, Format) error) error {
+func selectedRows(ctx context.Context, selection Selection, snapshot *bytes.Reader, visit func(int, []string, Format) error) error {
 	switch strings.ToLower(filepath.Ext(selection.Path)) {
 	case ".csv":
 		if selection.Sheet != "" || selection.Table != "" {
 			return fmt.Errorf("CSV input does not have a worksheet or table")
 		}
-		file, err := os.Open(selection.Path)
-		if err != nil {
-			return err
+		var content io.Reader = snapshot
+		if snapshot == nil {
+			file, err := os.Open(selection.Path)
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			content = file
 		}
-		defer file.Close()
-		return walk(ctx, csv.NewReader(file).Read, func(row int, values []string) error {
+		return walk(ctx, csv.NewReader(content).Read, func(row int, values []string) error {
 			return visit(row, values, Format{})
 		})
 	case ".xlsx":
-		return workbookRows(ctx, selection, visit)
+		return workbookRows(ctx, selection, snapshot, visit)
 	default:
 		return fmt.Errorf("unsupported input file type for %s", selection.Path)
 	}
 }
 
-func workbookRows(ctx context.Context, selection Selection, visit func(int, []string, Format) error) error {
+func workbookRows(ctx context.Context, selection Selection, snapshot *bytes.Reader, visit func(int, []string, Format) error) error {
 	sheet := selection.Sheet
 	firstRow, lastRow, firstColumn, lastColumn := 1, 0, 0, 0
 	if selection.Table != "" {
-		table, err := ooxml.FindExcelTable(selection.Path, sheet, selection.Table)
+		var table ooxml.ExcelTable
+		var err error
+		if snapshot != nil {
+			table, err = ooxml.FindExcelTableIn(snapshot, snapshot.Size(), sheet, selection.Table)
+		} else {
+			table, err = ooxml.FindExcelTable(selection.Path, sheet, selection.Table)
+		}
 		if err != nil {
 			return err
 		}
@@ -85,11 +96,20 @@ func workbookRows(ctx context.Context, selection Selection, visit func(int, []st
 	if sheet == "" {
 		return fmt.Errorf("a worksheet or table name is required for %s", selection.Path)
 	}
-	book, err := excelize.OpenFile(selection.Path, excelize.Options{RawCellValue: true})
+	var book *excelize.File
+	var err error
+	options := excelize.Options{RawCellValue: true}
+	if snapshot != nil {
+		book, err = excelize.OpenReader(snapshot, options)
+	} else {
+		book, err = excelize.OpenFile(selection.Path, options)
+	}
+	if book != nil {
+		defer book.Close()
+	}
 	if err != nil {
 		return err
 	}
-	defer book.Close()
 	properties, err := book.GetWorkbookProps()
 	if err != nil {
 		return err
@@ -144,21 +164,14 @@ func walk(ctx context.Context, next func() ([]string, error), visit func(int, []
 	}
 }
 
-// Project resolves headers once and visits data rows with the requested columns.
-func Project(ctx context.Context, path, sheet string, columns []string, visit func(int, []string) error) error {
-	return ProjectSelection(ctx, Selection{Path: path, Sheet: sheet}, columns, func(row int, values []string, _ Format) error {
-		return visit(row, values)
-	})
-}
-
-func ProjectSelection(ctx context.Context, selection Selection, columns []string, visit func(int, []string, Format) error) error {
+func projectSelection(ctx context.Context, selection Selection, snapshot *bytes.Reader, columns []string, visit func(int, []string, Format) error) error {
 	for _, column := range columns {
 		if column == "" {
 			return fmt.Errorf("%s: each projected column needs a header", selection.Path)
 		}
 	}
 	var indexes []int
-	err := selectedRows(ctx, selection, func(number int, row []string, format Format) error {
+	err := selectedRows(ctx, selection, snapshot, func(number int, row []string, format Format) error {
 		if number == 1 {
 			if len(row) > 0 {
 				row[0] = strings.TrimPrefix(row[0], "\ufeff")

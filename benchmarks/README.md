@@ -54,17 +54,78 @@ candidate should use the same mappings and destinations for initial and repeat
 inputs. The source workbook and CSV examples vary ordering and shape across
 the two cases.
 
+## Repeat a job in one session
+
+```sh
+python3 -m pip install -r benchmarks/requirements.txt
+python3 benchmarks/reuse.py --rounds 5 --out .benchmarks/reuse-v3.json
+python3 benchmarks/run.py --candidate ./benchmarks/relay.py --sample-rss --out .benchmarks/cold-v3.json
+```
+
+The session benchmark runs export comparison and file combination against
+three routes. The reference opens the input workbook in an OfficeCLI resident
+and runs its ordinary commands and batches. The other two routes use one MCP
+session each with the OfficeRelay cache enabled or disabled. All three run
+the same sequence of inputs. They run the original files, rerun them, replace
+the contents at the same paths with the repeat fixture, then rerun that
+version. The checker opens every saved result and verifies the expected
+values. Input hashes let you match the three routes.
+
+After configuration, each OfficeRelay attempt is one tool call with the job
+file, input directory, and destination. The reference uses the prepared
+Python script with the same inputs, one workbook open per input version,
+and a close before replacement and at session exit. The receipt records MCP
+startup, fixture replacement and the reference's resident setup separately
+from each timed job. OfficeCLI call counts inside jobs exclude this setup.
+Cache counters distinguish content checks, parsed sources, and replayed
+projections. Use the two OfficeRelay lanes to isolate cache performance.
+
+RSS is sampled at approximately 5 ms intervals during timed jobs. It sums the
+benchmark runner and child processes, including the explicit resident even
+when it runs separately. This includes interpreter overhead and can miss
+short-lived peaks. Record results for the host and tool digests in the
+receipt. Fixture checks and test data setup happen outside timing and RSS
+sampling.
+
+### Fixture v3 on macOS arm64
+
+With OfficeCLI 1.0.163 and two cold rounds per input version, the independent
+checker passed all 32 saved artifacts. The median job times were as follows.
+
+| Cold job | OfficeCLI | OfficeRelay | OfficeCLI calls per job |
+| --- | ---: | ---: | --- |
+| Compare exports | 1,241 ms | 833 ms | 3 and 2 |
+| Combine files | 1,092 ms | 34 ms | 3 and 0 |
+| Generate invoices | 2,568 ms | 2,485 ms | 6 and 6 |
+| Refresh a report | 1,108 ms | 1,197 ms | 2 and 2 |
+
+Five session rounds per task passed all 120 saved artifact checks. Each
+round ran the four input states on all three routes. The table reports
+medians on the two unchanged repeat states and the highest sampled RSS
+across each lane.
+
+| Job | Route | Repeat median | Peak sampled RSS |
+| --- | --- | ---: | ---: |
+| Compare exports | OfficeCLI resident | 851 ms | 164.2 MiB |
+| Compare exports | OfficeRelay cache off | 723 ms | 129.8 MiB |
+| Compare exports | OfficeRelay cache on | 726 ms | 129.8 MiB |
+| Combine files | OfficeCLI resident | 939 ms | 132.2 MiB |
+| Combine files | OfficeRelay cache off | 3.55 ms | 51.5 MiB |
+| Combine files | OfficeRelay cache on | 3.30 ms | 50.6 MiB |
+
+Every unchanged repeat hit all three comparison or all four combination
+projections. After replacement, all projections were read and the new
+expected outputs passed. The cache saved parsing across these fixtures. The
+timings showed a 0.25 ms difference when combining files and the export
+comparison still made two OfficeCLI calls to produce its workbook. A small
+fixture establishes the job and cache behavior. Larger inputs will measure
+the value of keeping parsed data in memory.
+
 ## Qualification work
 
-Extend the same tasks with larger, independently generated cases. Report
-process-tree peak memory, temporary disk, and candidate backend counts when
-those measurements are implemented. Compare initial setup and repeat effort
-on real jobs with their current OfficeCLI scripts or Power Query workflows.
-Attribute time to the whole job and classify failed or incorrect outputs
-before comparing speed.
-
-A warm lane should run both tools with their supported reuse paths and record
-input versions and cache hits. A separate native Excel lane should exercise an
-open workbook with unsaved inputs, a write and fresh readback, and reconnect
-invalidation. Use a freshly saved snapshot for the comparable OfficeCLI file
-route and report any save, reopen, or import steps separately.
+Extend the same tasks with larger, independently generated cases and measure
+temporary disk high-water usage. Compare initial setup and repeat effort on
+real jobs with their current OfficeCLI scripts or Power Query workflows.
+The native Excel lane needs an open workbook with unsaved inputs, a write and
+fresh readback, and reconnect invalidation. Use a freshly saved snapshot for
+the comparable OfficeCLI file route and record the save and reopen steps.

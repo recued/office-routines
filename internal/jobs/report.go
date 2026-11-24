@@ -37,7 +37,7 @@ type ReportJob struct {
 	Output string `json:"output"`
 }
 
-func refreshReport(ctx context.Context, client *officecli.Client, directory, output string, spec ReportJob) (int, error) {
+func refreshReport(ctx context.Context, reader *data.Reader, client *officecli.Client, directory, output string, spec ReportJob) (int, error) {
 	word, deck := relativeTo(directory, spec.Word.File), relativeTo(directory, spec.PowerPoint.File)
 	if err := requireExtension(word, ".docx"); err != nil {
 		return 0, err
@@ -49,7 +49,7 @@ func refreshReport(ctx context.Context, client *officecli.Client, directory, out
 		spec.PowerPoint.Series == "" {
 		return 0, fmt.Errorf("report requires a Word bookmark and table caption, and a PowerPoint chart and series name")
 	}
-	totals, overall, err := reportData(ctx, directory, spec)
+	totals, overall, err := reportData(ctx, reader, directory, spec)
 	if err != nil {
 		return 0, err
 	}
@@ -73,11 +73,11 @@ func refreshReport(ctx context.Context, client *officecli.Client, directory, out
 	return len(totals), err
 }
 
-func reportData(ctx context.Context, directory string, spec ReportJob) (map[string]int64, int64, error) {
+func reportData(ctx context.Context, reader *data.Reader, directory string, spec ReportJob) (map[string]int64, int64, error) {
 	source := spec.Regions
 	totals := make(map[string]int64)
 	var overall int64
-	err := data.Project(ctx, relativeTo(directory, source.File), source.Sheet,
+	err := reader.Project(ctx, relativeTo(directory, source.File), source.Sheet,
 		[]string{source.Region, source.Quantity}, func(_ int, fields []string) error {
 			name := fields[0]
 			if strings.TrimSpace(name) == "" {

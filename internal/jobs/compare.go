@@ -35,7 +35,7 @@ type quantity struct {
 
 // compare reuses identical projected inputs within one job. The ordering
 // of the result follows the key and is independent of the source row order.
-func compare(ctx context.Context, directory string, spec Comparison) ([][]any, error) {
+func compare(ctx context.Context, reader *data.Reader, directory string, spec Comparison) ([][]any, error) {
 	loaded := make(map[Source][]quantity)
 	read := func(source Source) ([]quantity, error) {
 		if source.File == "" || source.Key == "" || source.Quantity == "" ||
@@ -47,7 +47,7 @@ func compare(ctx context.Context, directory string, spec Comparison) ([][]any, e
 			return rows, nil
 		}
 		var rows []quantity
-		err := data.Project(ctx, source.File, source.Sheet, []string{source.Key, source.Quantity},
+		err := reader.Project(ctx, source.File, source.Sheet, []string{source.Key, source.Quantity},
 			func(_ int, fields []string) error {
 				if strings.TrimSpace(fields[0]) == "" {
 					return fmt.Errorf("empty key in %q", source.Key)

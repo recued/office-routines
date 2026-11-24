@@ -24,8 +24,8 @@ binary and choose a saved job for work they currently script or repeat by hand.
   macOS, and Linux. Keep OfficeCLI as the owner of legacy command behavior.
 - [x] Extend the versioned saved job format beyond comparison to compose
   multiple operations and outputs. Keep job commands in the `job` namespace.
-- [ ] Expose typed job tools over local MCP. Test side-by-side use with an
-  existing OfficeCLI MCP installation.
+- [x] Expose a typed job tool over stdio MCP. Test side-by-side discovery
+  with the installed OfficeCLI's MCP server on macOS.
 
 ## Multi-file data operations
 
@@ -35,8 +35,10 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [x] Compose append, keyed join, unmatched records, filter, deduplication,
   grouped totals, and split outputs with documented duplicate behavior.
 - [ ] Carry source provenance through the tables into jobs that need it.
-- [ ] Reuse imported data within each job and add a shared, byte-bounded RAM
-  cache keyed by input version and projection. Provide a fresh read option.
+- [x] Add a shared, byte-bounded RAM cache keyed by saved file contents and
+  projection. Offer a fresh read and reuse identical imports within jobs.
+- [ ] Consolidate different projections of the same file into one source
+  read, and apply job snapshot semantics to live Excel sources.
 - [x] Spill the pipeline's table data to a byte-capped temporary database
   during import or transformation and remove it before publishing results.
 - [ ] Bound and measure query scratch, read/write buffers, and overall
@@ -66,13 +68,14 @@ binary and choose a saved job for work they currently script or repeat by hand.
 
 ## Comparison and release
 
-- [x] Run all three saved-file workflow tasks with OfficeRelay and with
+- [x] Run all four saved-file workflow tasks with OfficeRelay and with
   batched OfficeCLI reference jobs against the same versioned inputs.
-- [ ] Record artifact correctness, initial setup and repeat effort, wall time,
-  backend calls, and process-tree peak memory. Freeze tool versions and the
-  host environment for each paired result.
-- [ ] Run cold and repeated saved-file cases and an independent live Excel
-  qualification. Keep live results separate from the saved-file timings.
+- [x] Record verified outputs, setup time and calls, repeat time and calls,
+  and sampled process-tree peak RSS in the saved-file benchmarks. Record
+  tool digests and host details.
+- [x] Run cold and repeated saved-file cases. Open the reference input
+  workbooks in OfficeCLI resident mode in the session benchmark.
+- [ ] Run an independent live Excel qualification and record live timings.
 - [ ] Verify the same job succeeds on a fresh and a second batch, then assess
   whether trial users choose it for their next real run.
 

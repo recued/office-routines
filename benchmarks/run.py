@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 from collections import defaultdict
+from contextlib import nullcontext
 from decimal import Decimal
 
 from artifacts import docx_content, docx_table, pptx_chart, xlsx_rows, xlsx_table_range
@@ -380,36 +381,37 @@ def executable(name):
     return str(Path(location).absolute())
 
 
-def timed_attempt(lane, task, case, round_number, command, inputs, output, fixture, env):
+def timed_attempt(lane, task, case, round_number, command, inputs, output, fixture, env, rss):
     cli = OfficeCLI(env["OFFICERELAY_OFFICECLI"], env)
     before = hashes(inputs)
-    start = time.perf_counter()
     attempt = {"lane": lane, "task": task, "case": case, "round": round_number,
                "input_hashes": before, "exit_passed": False, "artifact_passed": False}
-    try:
-        if lane == "officecli":
-            REFERENCE[task](cli, inputs, output)
-        else:
-            result = subprocess.run(
-                [command, "--task", task, "--inputs", str(inputs), "--output", str(output)],
-                capture_output=True, text=True, env=env, timeout=120,
-            )
-            if result.returncode:
-                raise RuntimeError(f"candidate exited {result.returncode}: "
-                                   f"{(result.stderr + result.stdout).strip()[:2000]}")
-            if result.stdout.strip():
-                report = json.loads(result.stdout)
-                if "officecli_calls" in report:
-                    attempt["officecli_calls"] = report["officecli_calls"]
-                if "pipeline" in report:
-                    attempt["pipeline"] = report["pipeline"]
-        attempt["exit_passed"] = True
-    except Exception as failure:
-        attempt["error"] = str(failure)
-    finally:
+    with rss() if rss else nullcontext() as memory:
+        start = time.perf_counter()
+        try:
+            if lane == "officecli":
+                REFERENCE[task](cli, inputs, output)
+            else:
+                result = subprocess.run(
+                    [command, "--task", task, "--inputs", str(inputs), "--output", str(output)],
+                    capture_output=True, text=True, env=env, timeout=120,
+                )
+                if result.returncode:
+                    raise RuntimeError(f"candidate exited {result.returncode}: "
+                                       f"{(result.stderr + result.stdout).strip()[:2000]}")
+                if result.stdout.strip():
+                    report = json.loads(result.stdout)
+                    for metric in ("officecli_calls", "reads", "pipeline"):
+                        if metric in report:
+                            attempt[metric] = report[metric]
+            attempt["exit_passed"] = True
+        except Exception as failure:
+            attempt["error"] = str(failure)
         attempt["elapsed_ms"] = round((time.perf_counter() - start) * 1000, 3)
-        if lane == "officecli":
-            attempt["officecli_calls"] = cli.calls
+    if memory is not None:
+        attempt.update(memory.metrics())
+    if lane == "officecli":
+        attempt["officecli_calls"] = cli.calls
     if attempt["exit_passed"]:
         try:
             equal("original input files", hashes(inputs), before)
@@ -428,6 +430,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--officecli", default=os.environ.get("OFFICERELAY_OFFICECLI", "officecli"))
     parser.add_argument("--candidate", help="Executable benchmark adapter for OfficeRelay")
+    parser.add_argument("--sample-rss", action="store_true", help="Sample benchmark process-tree RSS with psutil")
     parser.add_argument("--out", type=Path, help="Path for the JSON receipt")
     args = parser.parse_args()
     if args.rounds < 1:
@@ -444,11 +447,18 @@ def main():
         "host": {"os": platform.system(), "release": platform.release(),
                  "architecture": platform.machine(), "python": platform.python_version()},
         "officecli_version": cli.run("--version").strip(),
+        "officecli_sha256": hashlib.sha256(Path(officecli).read_bytes()).hexdigest(),
         "officecli_resident": False,
         "candidate": ({"path": candidate, "sha256": hashlib.sha256(Path(candidate).read_bytes()).hexdigest()}
                       if candidate else None),
         "attempts": [],
     }
+    rss = None
+    if args.sample_rss:
+        from rss import INTERVAL_MS, PeakRSS
+
+        rss = PeakRSS
+        receipt["rss_interval_ms"] = INTERVAL_MS
     if candidate and Path(candidate).resolve() == FIXTURE.parent.parent / "relay.py":
         binary_name = "officerelay.exe" if os.name == "nt" else "officerelay"
         binary = executable(env.get("OFFICERELAY_BINARY", str(FIXTURE.parents[2] / "bin" / binary_name)))
@@ -473,7 +483,7 @@ def main():
                         if lane == "officecli":
                             output.mkdir()
                         receipt["attempts"].append(timed_attempt(
-                            lane, task, case, round_number, candidate, inputs, output, fixture, env,
+                            lane, task, case, round_number, candidate, inputs, output, fixture, env, rss,
                         ))
     payload = json.dumps(receipt, indent=2) + "\n"
     if args.out:

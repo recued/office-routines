@@ -60,7 +60,7 @@ type invoiceLine struct {
 	Amount      int64
 }
 
-func generateInvoices(ctx context.Context, client *officecli.Client, directory, output string, spec InvoiceJob) (int, error) {
+func generateInvoices(ctx context.Context, reader *data.Reader, client *officecli.Client, directory, output string, spec InvoiceJob) (int, error) {
 	input := relativeTo(directory, spec.Template.File)
 	if err := requireExtension(input, ".docx"); err != nil {
 		return 0, err
@@ -68,7 +68,7 @@ func generateInvoices(ctx context.Context, client *officecli.Client, directory, 
 	if strings.TrimSpace(spec.Template.LineTable) == "" {
 		return 0, fmt.Errorf("the invoice template requires a line table caption")
 	}
-	invoices, err := readInvoices(ctx, directory, spec)
+	invoices, err := readInvoices(ctx, reader, directory, spec)
 	if err != nil {
 		return 0, err
 	}
@@ -162,11 +162,11 @@ func writeInvoice(ctx context.Context, client *officecli.Client, template, outpu
 	return ooxml.CheckWord(snapshot, actual, strings.NewReplacer(replacements...), table, expected)
 }
 
-func readInvoices(ctx context.Context, directory string, spec InvoiceJob) ([]*invoice, error) {
+func readInvoices(ctx context.Context, reader *data.Reader, directory string, spec InvoiceJob) ([]*invoice, error) {
 	headers := spec.Invoices
 	records := make(map[string]*invoice)
 	names := make(map[string]string)
-	err := data.Project(ctx, relativeTo(directory, headers.File), headers.Sheet,
+	err := reader.Project(ctx, relativeTo(directory, headers.File), headers.Sheet,
 		[]string{headers.ID, headers.Customer, headers.Date}, func(_ int, fields []string) error {
 			id, customer, date := fields[0], fields[1], fields[2]
 			if strings.TrimSpace(id) == "" || strings.TrimSpace(customer) == "" {
@@ -194,7 +194,7 @@ func readInvoices(ctx context.Context, directory string, spec InvoiceJob) ([]*in
 		return nil, fmt.Errorf("invoice source has a header and no records")
 	}
 	lines := spec.Items
-	err = data.Project(ctx, relativeTo(directory, lines.File), lines.Sheet,
+	err = reader.Project(ctx, relativeTo(directory, lines.File), lines.Sheet,
 		[]string{lines.ID, lines.Description, lines.Quantity, lines.UnitCents}, func(_ int, fields []string) error {
 			record, exists := records[fields[0]]
 			if !exists {

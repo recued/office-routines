@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"officerelay/internal/data"
 )
 
 func TestCompareRejectsAmbiguousOrInexactBalances(t *testing.T) {
@@ -37,7 +39,7 @@ func TestCompareRejectsAmbiguousOrInexactBalances(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := compare(context.Background(), dir, Comparison{
+			_, err := compare(context.Background(), &data.Reader{}, dir, Comparison{
 				Master:    Source{InputTable: InputTable{File: "orders.csv"}, Key: "id", Quantity: "qty"},
 				Shipments: []Source{{InputTable: InputTable{File: "shipments.csv"}, Key: "id", Quantity: "qty"}},
 			})

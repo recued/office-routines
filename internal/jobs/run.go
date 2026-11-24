@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"officerelay/internal/data"
 	"officerelay/internal/officecli"
 	"officerelay/internal/pipeline"
 	"officerelay/internal/publish"
@@ -23,11 +24,30 @@ type Receipt struct {
 	Output         string           `json:"output"`
 	Rows           int              `json:"rows"`
 	OfficeCLICalls int              `json:"officecli_calls"`
+	Reads          data.ReadStats   `json:"reads"`
 	Pipeline       *pipeline.Result `json:"pipeline,omitempty"`
 }
 
-func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client *officecli.Client) (Receipt, error) {
+type Options struct {
+	JobPath        string `json:"job_path" jsonschema:"Path to a versioned OfficeRelay job JSON file"`
+	InputDirectory string `json:"input_directory,omitempty" jsonschema:"Directory for relative input paths. Defaults to the job file's parent directory"`
+	OutputPath     string `json:"output_path,omitempty" jsonschema:"New file or results directory. Defaults to the job's configured output"`
+	Fresh          bool   `json:"fresh,omitempty" jsonschema:"Read and parse saved inputs again even if their contents match a cached projection"`
+}
+
+func Run(ctx context.Context, options Options, cache *data.Cache) (Receipt, error) {
 	var receipt Receipt
+	jobPath, inputDirectory, outputPath := options.JobPath, options.InputDirectory, options.OutputPath
+	if err := ctx.Err(); err != nil {
+		return receipt, err
+	}
+	info, err := os.Stat(jobPath)
+	if err != nil {
+		return receipt, err
+	}
+	if !info.Mode().IsRegular() {
+		return receipt, fmt.Errorf("%s is not a regular job file", jobPath)
+	}
 	payload, err := os.ReadFile(jobPath)
 	if err != nil {
 		return receipt, err
@@ -52,7 +72,8 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 		}
 		outputPath = relativeTo(filepath.Dir(jobPath), header.Output)
 	}
-	callsBefore := client.Calls
+	reader := &data.Reader{Cache: cache, Fresh: options.Fresh}
+	client := &officecli.Client{}
 	var count int
 	var pipelineResult *pipeline.Result
 	switch header.Kind {
@@ -64,7 +85,7 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 		if len(spec.Shipments) == 0 {
 			return receipt, fmt.Errorf("job requires at least one shipment source")
 		}
-		rows, err := compare(ctx, inputDirectory, spec)
+		rows, err := compare(ctx, reader, inputDirectory, spec)
 		if err != nil {
 			return receipt, err
 		}
@@ -77,7 +98,7 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 		if err := decodeSpec(payload, &spec); err != nil {
 			return receipt, err
 		}
-		count, err = generateInvoices(ctx, client, inputDirectory, outputPath, spec)
+		count, err = generateInvoices(ctx, reader, client, inputDirectory, outputPath, spec)
 		if err != nil {
 			return receipt, err
 		}
@@ -86,7 +107,7 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 		if err := decodeSpec(payload, &spec); err != nil {
 			return receipt, err
 		}
-		count, err = refreshReport(ctx, client, inputDirectory, outputPath, spec)
+		count, err = refreshReport(ctx, reader, client, inputDirectory, outputPath, spec)
 		if err != nil {
 			return receipt, err
 		}
@@ -98,7 +119,7 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 		var result pipeline.Result
 		if err := writeBundle(ctx, outputPath, func(stage string) error {
 			var err error
-			result, err = pipeline.Run(ctx, spec, inputDirectory, stage)
+			result, err = pipeline.Run(ctx, reader, spec, inputDirectory, stage)
 			return err
 		}); err != nil {
 			return receipt, err
@@ -107,7 +128,7 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 	default:
 		return receipt, fmt.Errorf("unsupported job kind %q", header.Kind)
 	}
-	return Receipt{Output: outputPath, Rows: count, OfficeCLICalls: client.Calls - callsBefore, Pipeline: pipelineResult}, nil
+	return Receipt{Output: outputPath, Rows: count, OfficeCLICalls: client.Calls, Reads: reader.Stats, Pipeline: pipelineResult}, nil
 }
 
 func decodeSpec(payload []byte, result any) error {

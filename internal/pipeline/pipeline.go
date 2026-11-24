@@ -21,14 +21,14 @@ type relation struct {
 
 type engine struct {
 	store  *workspace
+	reader *data.Reader
 	named  map[string]relation
 	loaded map[string]relation
 	nextID int
-	reads  int
 }
 
 // Run writes and checks the configured outputs in a private staging directory.
-func Run(ctx context.Context, spec Spec, inputs, stage string) (result Result, err error) {
+func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage string) (result Result, err error) {
 	if len(spec.Sources) == 0 || len(spec.Outputs) == 0 {
 		return result, fmt.Errorf("a pipeline needs sources and outputs")
 	}
@@ -48,7 +48,7 @@ func Run(ctx context.Context, spec Spec, inputs, stage string) (result Result, e
 		err = errors.Join(err, store.close())
 	}()
 	run := engine{
-		store: store, named: make(map[string]relation), loaded: make(map[string]relation),
+		store: store, reader: reader, named: make(map[string]relation), loaded: make(map[string]relation),
 	}
 	for _, source := range spec.Sources {
 		if err := run.load(ctx, inputs, source); err != nil {
@@ -68,7 +68,7 @@ func Run(ctx context.Context, spec Spec, inputs, stage string) (result Result, e
 		result.Files += files
 		result.Rows += rows
 	}
-	result.SourceReads = run.reads
+	result.SourceReads = reader.Stats.SourceReads
 	result.Storage = store.mode()
 	if store.disk {
 		info, err := os.Stat(path)
@@ -195,19 +195,12 @@ func (run *engine) loadFile(ctx context.Context, selection data.Selection, colum
 	if table, ok := run.loaded[string(key)]; ok {
 		return table, nil
 	}
-	info, err := os.Stat(selection.Path)
-	if err != nil {
-		return relation{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return relation{}, fmt.Errorf("%s is not a regular input file", selection.Path)
-	}
 	table, err := run.newTable(ctx, columns)
 	if err != nil {
 		return relation{}, err
 	}
 	insert := table.insert() + " VALUES (" + placeholders(len(columns)) + ")"
-	err = data.ProjectSelection(ctx, selection, headers, func(_ int, row []string, format data.Format) error {
+	err = run.reader.ProjectSelection(ctx, selection, headers, func(_ int, row []string, format data.Format) error {
 		values := make([]any, len(columns))
 		for i, col := range columns {
 			value, err := col.parse(row[i], format)
@@ -222,7 +215,6 @@ func (run *engine) loadFile(ctx context.Context, selection data.Selection, colum
 		return relation{}, err
 	}
 	run.loaded[string(key)] = table
-	run.reads++
 	return table, nil
 }
 

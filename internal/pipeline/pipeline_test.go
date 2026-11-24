@@ -14,6 +14,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
+	"officerelay/internal/data"
 	"officerelay/internal/ooxml"
 )
 
@@ -61,6 +62,7 @@ func TestPipelineCombinesFilesAndSpillsWithTheSameResults(t *testing.T) {
 	}`), &spec); err != nil {
 		t.Fatal(err)
 	}
+	cache := data.NewCache(data.DefaultCacheBytes)
 	for _, mode := range []string{"memory", "auto"} {
 		t.Run(mode, func(t *testing.T) {
 			spec.Storage = Storage{Mode: mode}
@@ -69,18 +71,22 @@ func TestPipelineCombinesFilesAndSpillsWithTheSameResults(t *testing.T) {
 				spec.Storage.DiskBytes = 256 << 10
 			}
 			output := t.TempDir()
-			result, err := Run(context.Background(), spec, input, output)
+			reader := &data.Reader{Cache: cache}
+			result, err := Run(context.Background(), reader, spec, input, output)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.SourceReads != 4 || result.Rows != 12 || result.Files != 7 {
+			if result.SourceReads+reader.Stats.CacheHits != 4 || result.Rows != 12 || result.Files != 7 {
 				t.Fatalf("unexpected pipeline receipt: %+v", result)
 			}
 			if mode == "auto" {
+				if reader.Stats.CacheHits != 4 {
+					t.Fatalf("expected to reuse all four inputs after moving to disk: %+v", reader.Stats)
+				}
 				if result.Storage != "disk" || result.DiskBytes <= 0 || result.DiskBytes > spec.Storage.DiskBytes {
 					t.Fatalf("expected a bounded disk workspace after spilling: %+v", result)
 				}
-			} else if result.Storage != "memory" || result.DiskBytes != 0 {
+			} else if result.Storage != "memory" || result.DiskBytes != 0 || result.SourceReads != 4 {
 				t.Fatalf("expected an in-memory workspace: %+v", result)
 			}
 			temps, err := filepath.Glob(filepath.Join(output, ".officerelay-data-*"))
@@ -105,7 +111,7 @@ func TestDiskQuotaAndExactDecimalRejection(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "huge.csv"), "large\n"+strings.Repeat("x", 40_000)+"\n")
 	stage := t.TempDir()
-	_, err := Run(context.Background(), Spec{
+	_, err := Run(context.Background(), &data.Reader{}, Spec{
 		Storage: Storage{Mode: "disk", DiskBytes: 8192},
 		Sources: []Source{{Name: "rows", Columns: []Column{{Name: "large", Type: "text"}}, Files: []Input{{Path: "huge.csv"}}}},
 		Outputs: []Output{{Table: "rows", File: "out.csv"}},
@@ -138,7 +144,7 @@ func TestSpillDuringImportPreservesRows(t *testing.T) {
 		expected = append(expected, []string{event, text})
 	}
 	write(t, filepath.Join(root, "events.csv"), input.String())
-	result, err := Run(context.Background(), Spec{
+	result, err := Run(context.Background(), &data.Reader{}, Spec{
 		Storage: Storage{Mode: "auto", MemoryBytes: 8192, DiskBytes: 256 << 10},
 		Sources: []Source{{
 			Name: "events",

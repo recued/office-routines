@@ -19,15 +19,24 @@ func open(name string) (*document, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts := make(map[string]*zip.File, len(file.File))
-	for _, part := range file.File {
+	doc, err := indexParts(file.File)
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	doc.file = file
+	return doc, nil
+}
+
+func indexParts(files []*zip.File) (*document, error) {
+	parts := make(map[string]*zip.File, len(files))
+	for _, part := range files {
 		if _, known := parts[part.Name]; known {
-			file.Close()
 			return nil, fmt.Errorf("duplicate Office part %q", part.Name)
 		}
 		parts[part.Name] = part
 	}
-	return &document{file: file, parts: parts}, nil
+	return &document{parts: parts}, nil
 }
 
 func (doc *document) decode(part string, value any) error {

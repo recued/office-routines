@@ -1,8 +1,10 @@
 package ooxml
 
 import (
+	"archive/zip"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 )
@@ -16,12 +18,29 @@ type ExcelTable struct {
 // FindExcelTable resolves the table through its worksheet's relationships.
 // It reads metadata parts while the data reader streams worksheet rows.
 func FindExcelTable(file, sheet, name string) (ExcelTable, error) {
-	var result ExcelTable
 	doc, err := open(file)
 	if err != nil {
-		return result, err
+		return ExcelTable{}, err
 	}
 	defer doc.file.Close()
+	return doc.findExcelTable(sheet, name)
+}
+
+// FindExcelTableIn resolves table metadata in an already captured workbook.
+func FindExcelTableIn(file io.ReaderAt, size int64, sheet, name string) (ExcelTable, error) {
+	archive, err := zip.NewReader(file, size)
+	if err != nil {
+		return ExcelTable{}, err
+	}
+	doc, err := indexParts(archive.File)
+	if err != nil {
+		return ExcelTable{}, err
+	}
+	return doc.findExcelTable(sheet, name)
+}
+
+func (doc *document) findExcelTable(sheet, name string) (ExcelTable, error) {
+	var result ExcelTable
 	const workbook = "xl/workbook.xml"
 	var book struct {
 		Sheets []struct {
