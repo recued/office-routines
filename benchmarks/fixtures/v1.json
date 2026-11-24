@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "compare-exports": {
+    "initial": {
+      "orders": [["0010", 10], ["O-20", 12], ["O-30", 4], ["O-40", 3]],
+      "north": [["0010", 4], ["O-20", 5], ["O-40", 3]],
+      "south": [["0010", 6], ["O-40", 1], ["O-99", 1]],
+      "expected": [
+        ["0010", 10, 10, 0, "matched"],
+        ["O-20", 12, 5, 7, "partial"],
+        ["O-30", 4, 0, 4, "missing"],
+        ["O-40", 3, 4, -1, "over_shipped"],
+        ["O-99", 0, 1, -1, "unknown_order"]
+      ]
+    },
+    "repeat": {
+      "orders": [["O-41", 6], ["O-30", 4], ["0010", 8]],
+      "north": [["Z-99", 3], ["0010", 1]],
+      "south": [["O-30", 4], ["0010", 2]],
+      "expected": [
+        ["0010", 8, 3, 5, "partial"],
+        ["O-30", 4, 4, 0, "matched"],
+        ["O-41", 6, 0, 6, "missing"],
+        ["Z-99", 0, 3, -3, "unknown_order"]
+      ]
+    }
+  },
+  "generate-invoices": {
+    "initial": {
+      "invoices": [["INV-01", "Acme", "2026-11-01"], ["INV-02", "Northwind", "2026-11-02"]],
+      "items": [["INV-01", "Design, phase 1", 2, 3750], ["INV-02", "Delivery", 1, 499], ["INV-01", "Review", 1, 1250]],
+      "expected": [
+        {
+          "fields": ["Invoice INV-01 for Acme", "Issued 2026-11-01", "Total 87.50", "Payment due within 30 days"],
+          "rows": [["Design, phase 1", "2", "37.50", "75.00"], ["Review", "1", "12.50", "12.50"]],
+          "register": ["INV-01", "Acme", 8750]
+        },
+        {
+          "fields": ["Invoice INV-02 for Northwind", "Issued 2026-11-02", "Total 4.99", "Payment due within 30 days"],
+          "rows": [["Delivery", "1", "4.99", "4.99"]],
+          "register": ["INV-02", "Northwind", 499]
+        }
+      ]
+    },
+    "repeat": {
+      "invoices": [["INV-04", "Acme", "2026-12-01"], ["INV-03", "Northwind", "2026-12-02"]],
+      "items": [["INV-04", "Service", 3, 199], ["INV-03", "Materials", 2, 2300], ["INV-04", "Inspection", 1, 2400], ["INV-04", "Notes", 1, 50]],
+      "expected": [
+        {
+          "fields": ["Invoice INV-03 for Northwind", "Issued 2026-12-02", "Total 46.00", "Payment due within 30 days"],
+          "rows": [["Materials", "2", "23.00", "46.00"]],
+          "register": ["INV-03", "Northwind", 4600]
+        },
+        {
+          "fields": ["Invoice INV-04 for Acme", "Issued 2026-12-01", "Total 30.47", "Payment due within 30 days"],
+          "rows": [["Service", "3", "1.99", "5.97"], ["Inspection", "1", "24.00", "24.00"], ["Notes", "1", "0.50", "0.50"]],
+          "register": ["INV-04", "Acme", 3047]
+        }
+      ]
+    }
+  },
+  "refresh-report": {
+    "initial": {
+      "regions": [["North", 5], ["South", 8]],
+      "expected_values": [5, 8],
+      "expected_total": 13
+    },
+    "repeat": {
+      "regions": [["South", 3], ["North", 6]],
+      "expected_values": [6, 3],
+      "expected_total": 9
+    }
+  }
+}
