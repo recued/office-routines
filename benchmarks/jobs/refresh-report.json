@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kind": "refresh_report",
+  "regions": {
+    "file": "regions.csv",
+    "region_column": "Region",
+    "quantity_column": "Outstanding"
+  },
+  "word": {
+    "file": "report.docx",
+    "total_bookmark": "outstanding",
+    "table_caption": "Outstanding by region",
+    "region_header": "Region",
+    "quantity_header": "Outstanding"
+  },
+  "powerpoint": {
+    "file": "report.pptx",
+    "chart_name": "outstanding_by_region",
+    "series_name": "Outstanding"
+  },
+  "output": "updated-report"
+}

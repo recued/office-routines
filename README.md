@@ -21,22 +21,35 @@ wrapper installs alongside OfficeCLI and depends on the separately installed
 binary. This repository's MIT license covers OfficeRelay's own code and
 fixtures.
 
-## Run a saved comparison job
+## Run a saved job
 
-The first job joins an order master with multiple shipment files. It accepts
-CSV sources and saved XLSX worksheets. Each source declares its ID and
-quantity headers. The job pools repeated shipment IDs and produces one
-editable XLSX showing matched, open, and unexpected shipments. It verifies
-the saved workbook before creating the requested output path.
+Use a saved job file and set its input directory and new output path. Each
+source declares the column headers it needs. CSV and saved XLSX worksheets
+are supported.
 
 ```sh
 ./bin/officerelay job run --inputs ./week-2 --output ./outstanding.xlsx benchmarks/jobs/compare-exports.json
+./bin/officerelay job run --inputs ./billing --output ./invoices benchmarks/jobs/generate-invoices.json
+./bin/officerelay job run --inputs ./month-end --output ./updated-report benchmarks/jobs/refresh-report.json
 ```
 
-Use the [comparison job](benchmarks/jobs/compare-exports.json) as an example
-of the input mappings. Source paths are relative to the job file or the
-supplied input directory. XLSX input uses saved values from the named sheet.
-The output path must be new.
+- [Compare exports](benchmarks/jobs/compare-exports.json) joins an order
+  master with multiple shipment files and writes an editable XLSX.
+- [Generate invoices](benchmarks/jobs/generate-invoices.json) fills the
+  `{{invoice_id}}`, `{{customer}}`, `{{date}}`, and `{{total}}` fields
+  in a Word template. It adds line items to a captioned table with a header
+  row and creates an Excel register. Use whole cents for unit prices and
+  ISO date text for the issued date. Common invoice IDs become filenames.
+  Other IDs receive deterministic portable names.
+- [Refresh a report](benchmarks/jobs/refresh-report.json) sets a Word
+  bookmark, updates a captioned Word table by row key, and refreshes a series
+  in a named PowerPoint chart. The existing rows and chart categories
+  identify the source keys to update.
+
+Relative input paths use the job file's directory or the supplied input
+directory. XLSX input reads saved worksheet values. Comparison publishes a
+single checked file. Invoice and report jobs publish a new directory after
+checking the complete set. Create the destination's parent directory first.
 
 ## Implementation and measurements
 

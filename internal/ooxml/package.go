@@ -1,0 +1,98 @@
+// Package ooxml reads the saved Office parts used to locate and check job outputs.
+package ooxml
+
+import (
+	"archive/zip"
+	"encoding/xml"
+	"fmt"
+	"path"
+	"strings"
+)
+
+type document struct {
+	file  *zip.ReadCloser
+	parts map[string]*zip.File
+}
+
+func open(name string) (*document, error) {
+	file, err := zip.OpenReader(name)
+	if err != nil {
+		return nil, err
+	}
+	parts := make(map[string]*zip.File, len(file.File))
+	for _, part := range file.File {
+		if _, known := parts[part.Name]; known {
+			file.Close()
+			return nil, fmt.Errorf("duplicate Office part %q", part.Name)
+		}
+		parts[part.Name] = part
+	}
+	return &document{file: file, parts: parts}, nil
+}
+
+func (doc *document) decode(part string, value any) error {
+	member, ok := doc.parts[part]
+	if !ok {
+		return fmt.Errorf("missing Office part %s", part)
+	}
+	file, err := member.Open()
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if err := xml.NewDecoder(file).Decode(value); err != nil {
+		return fmt.Errorf("decode %s: %w", part, err)
+	}
+	return nil
+}
+
+type relationships map[string]string
+
+func (doc *document) relationships(part string) (relationships, error) {
+	var data struct {
+		Items []struct {
+			ID     string `xml:"Id,attr"`
+			Target string `xml:"Target,attr"`
+			Mode   string `xml:"TargetMode,attr"`
+		} `xml:"Relationship"`
+	}
+	folder := path.Dir(part)
+	rels := path.Join(folder, "_rels", path.Base(part)+".rels")
+	if err := doc.decode(rels, &data); err != nil {
+		return nil, err
+	}
+	targets := make(relationships, len(data.Items))
+	for _, item := range data.Items {
+		if item.Mode == "External" {
+			continue
+		}
+		target := path.Join(folder, item.Target)
+		if strings.HasPrefix(item.Target, "/") {
+			target = path.Clean(strings.TrimPrefix(item.Target, "/"))
+		}
+		if _, ok := doc.parts[target]; ok {
+			if _, duplicate := targets[item.ID]; duplicate {
+				return nil, fmt.Errorf("duplicate relationship %q in %s", item.ID, rels)
+			}
+			targets[item.ID] = target
+		}
+	}
+	return targets, nil
+}
+
+func (rels relationships) target(id string) (string, error) {
+	part, ok := rels[id]
+	if !ok {
+		return "", fmt.Errorf("missing internal target for relationship %q", id)
+	}
+	return part, nil
+}
+
+func attribute(element xml.StartElement, namespace, name string) string {
+	for _, attr := range element.Attr {
+		if attr.Name.Space == namespace && attr.Name.Local == name {
+			return attr.Value
+		}
+	}
+	return ""
+}

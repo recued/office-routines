@@ -2,19 +2,12 @@ package jobs
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"officerelay/internal/data"
-	"officerelay/internal/officecli"
 )
 
 const maxExcelInteger int64 = 999_999_999_999_999
@@ -30,63 +23,9 @@ type Comparison struct {
 }
 
 type Source struct {
-	File     string `json:"file"`
-	Sheet    string `json:"sheet,omitempty"`
+	InputTable
 	Key      string `json:"key_column"`
 	Quantity string `json:"quantity_column"`
-}
-
-type Receipt struct {
-	Output         string `json:"output"`
-	Rows           int    `json:"rows"`
-	OfficeCLICalls int    `json:"officecli_calls"`
-}
-
-func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client *officecli.Client) (Receipt, error) {
-	var receipt Receipt
-	spec, err := readComparison(jobPath)
-	if err != nil {
-		return receipt, err
-	}
-	if inputDirectory == "" {
-		inputDirectory = filepath.Dir(jobPath)
-	}
-	if outputPath == "" {
-		outputPath = relativeTo(filepath.Dir(jobPath), spec.Output)
-	}
-	rows, err := compare(ctx, inputDirectory, spec)
-	if err != nil {
-		return receipt, err
-	}
-	if err := writeWorkbook(ctx, client, outputPath, rows); err != nil {
-		return receipt, err
-	}
-	return Receipt{Output: outputPath, Rows: len(rows) - 1, OfficeCLICalls: client.Calls}, nil
-}
-
-func readComparison(path string) (Comparison, error) {
-	var spec Comparison
-	file, err := os.Open(path)
-	if err != nil {
-		return spec, err
-	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&spec); err != nil {
-		return spec, fmt.Errorf("decode job: %w", err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return spec, fmt.Errorf("job must contain a single JSON object")
-	}
-	if spec.Version != 1 || spec.Kind != "compare_shipments" {
-		return spec, fmt.Errorf("unsupported job kind %q or version %d", spec.Kind, spec.Version)
-	}
-	if len(spec.Shipments) == 0 {
-		return spec, fmt.Errorf("job requires at least one shipment source")
-	}
-	return spec, nil
 }
 
 type quantity struct {
@@ -113,9 +52,9 @@ func compare(ctx context.Context, directory string, spec Comparison) ([][]any, e
 				if strings.TrimSpace(fields[0]) == "" {
 					return fmt.Errorf("empty key in %q", source.Key)
 				}
-				units, err := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64)
-				if err != nil || units < 0 {
-					return fmt.Errorf("%q must contain a nonnegative integer", source.Quantity)
+				units, err := data.NonnegativeInteger(fields[1], source.Quantity)
+				if err != nil {
+					return err
 				}
 				rows = append(rows, quantity{key: strings.Clone(fields[0]), units: units})
 				return nil
@@ -184,11 +123,4 @@ func compare(ctx context.Context, directory string, spec Comparison) ([][]any, e
 		output = append(output, []any{key, ordered, actual, balance, status})
 	}
 	return output, nil
-}
-
-func relativeTo(directory, path string) string {
-	if filepath.IsAbs(path) {
-		return filepath.Clean(path)
-	}
-	return filepath.Join(directory, path)
 }

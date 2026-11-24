@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "kind": "generate_invoices",
+  "invoices": {
+    "file": "invoices.csv",
+    "id_column": "Invoice ID",
+    "customer_column": "Customer",
+    "date_column": "Issued"
+  },
+  "items": {
+    "file": "items.csv",
+    "id_column": "Invoice ID",
+    "description_column": "Description",
+    "quantity_column": "Quantity",
+    "unit_cents_column": "Unit cents"
+  },
+  "template": {
+    "file": "invoice.docx",
+    "line_table_caption": "Invoice line items",
+    "line_columns": {
+      "description": "Description",
+      "quantity": "Quantity",
+      "unit_price": "Unit price",
+      "amount": "Line amount"
+    }
+  },
+  "output": "invoices"
+}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -72,6 +73,11 @@ func walk(ctx context.Context, next func() ([]string, error), visit func(int, []
 
 // Project resolves headers once and visits data rows with the requested columns.
 func Project(ctx context.Context, path, sheet string, columns []string, visit func(int, []string) error) error {
+	for _, column := range columns {
+		if column == "" {
+			return fmt.Errorf("%s: each projected column needs a header", path)
+		}
+	}
 	var indexes []int
 	err := Rows(ctx, path, sheet, func(number int, row []string) error {
 		if number == 1 {
@@ -130,4 +136,12 @@ func blank(row []string) bool {
 		}
 	}
 	return true
+}
+
+func NonnegativeInteger(value, column string) (int64, error) {
+	number, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || number < 0 {
+		return 0, fmt.Errorf("%q must contain a nonnegative integer", column)
+	}
+	return number, nil
 }

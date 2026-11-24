@@ -11,6 +11,7 @@ import (
 
 	"officerelay/internal/data"
 	"officerelay/internal/officecli"
+	"officerelay/internal/publish"
 )
 
 func writeWorkbook(ctx context.Context, client *officecli.Client, destination string, rows [][]any) error {
@@ -51,9 +52,10 @@ func writeWorkbook(ctx context.Context, client *officecli.Client, destination st
 	if err := checkWorkbook(ctx, staged, rows); err != nil {
 		return fmt.Errorf("check saved workbook: %w", err)
 	}
-	// Create the final entry from the verified file on the same filesystem.
-	// Link fails if another job has already created the destination.
-	if err := os.Link(staged, destination); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := publish.MoveNew(staged, destination); err != nil {
 		return fmt.Errorf("publish workbook to %s: %w", destination, err)
 	}
 	return nil

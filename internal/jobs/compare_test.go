@@ -38,8 +38,8 @@ func TestCompareRejectsAmbiguousOrInexactBalances(t *testing.T) {
 				}
 			}
 			_, err := compare(context.Background(), dir, Comparison{
-				Master:    Source{File: "orders.csv", Key: "id", Quantity: "qty"},
-				Shipments: []Source{{File: "shipments.csv", Key: "id", Quantity: "qty"}},
+				Master:    Source{InputTable: InputTable{File: "orders.csv"}, Key: "id", Quantity: "qty"},
+				Shipments: []Source{{InputTable: InputTable{File: "shipments.csv"}, Key: "id", Quantity: "qty"}},
 			})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected %q, got %v", test.want, err)

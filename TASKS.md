@@ -14,6 +14,8 @@ binary and choose a saved job for work they currently script or repeat by hand.
   mapped sources, per-job input reuse, and a checked XLSX result.
 - [x] Build three saved-file benchmark tasks with two versions of the inputs.
   Check all reference artifacts and pair the comparison job with OfficeRelay.
+- [x] Run the invoice and report jobs through OfficeRelay. Check named targets
+  across template changes, and publish all verified results in a new directory.
 
 ## Command compatibility
 
@@ -43,12 +45,12 @@ binary and choose a saved job for work they currently script or repeat by hand.
 
 - [ ] Create and update editable XLSX tables from combined data. Qualify
   comparison jobs with missing, fully matched, and partially matched records.
-- [ ] Bind typed fields and repeating rows to designated regions in existing
+- [x] Bind typed fields and repeating rows to designated regions in existing
   Word templates. Generate one document per group and a register workbook
   from the same data.
-- [ ] Refresh designated tables, figures, and charts in existing reports.
+- [x] Refresh a designated Word table and figure and a named PowerPoint chart.
   Test saved outputs against expected data and check that user-authored
-  notes and styles are retained.
+  notes, paragraph styles, and unrelated tables and charts are retained.
 
 ## Live Excel
 
@@ -63,7 +65,7 @@ binary and choose a saved job for work they currently script or repeat by hand.
 
 ## Comparison and release
 
-- [ ] Run all three saved-file workflow tasks with OfficeRelay and with
+- [x] Run all three saved-file workflow tasks with OfficeRelay and with
   batched OfficeCLI reference jobs against the same versioned inputs.
 - [ ] Record artifact correctness, initial setup and repeat effort, wall time,
   backend calls, and process-tree peak memory. Freeze tool versions and the

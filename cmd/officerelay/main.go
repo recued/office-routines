@@ -29,7 +29,7 @@ func main() {
 }
 
 func runJob(args []string) int {
-	usage := "Usage: officerelay job run [--inputs directory] [--output file.xlsx] job.json"
+	usage := "Usage: officerelay job run [--inputs directory] [--output path] job.json"
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(os.Stdout, usage)
 		return 0
@@ -41,7 +41,7 @@ func runJob(args []string) int {
 	flags := flag.NewFlagSet("officerelay job run", flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprintln(flags.Output(), usage) }
 	inputs := flags.String("inputs", "", "directory for relative input paths")
-	output := flags.String("output", "", "path for the new XLSX result")
+	output := flags.String("output", "", "path for the new file or results directory")
 	if err := flags.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return 0

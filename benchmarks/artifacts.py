@@ -10,6 +10,7 @@ NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
 }
@@ -72,29 +73,60 @@ def xlsx_rows(path, sheet="Sheet1"):
         return rows
 
 
-def docx_content(path):
+def docx_body(path):
     with ZipFile(path) as package:
-        body = xml(package, "word/document.xml").find("w:body", NS)
-    paragraphs = [texts(p, ".//w:t") for p in body.findall("w:p", NS)]
-    tables = [
-        [[texts(c, ".//w:t") for c in row.findall("w:tc", NS)]
-         for row in table.findall("w:tr", NS)]
-        for table in body.findall("w:tbl", NS)
-    ]
-    return paragraphs, tables
+        return xml(package, "word/document.xml").find("w:body", NS)
 
 
-def pptx_chart(path):
+def word_rows(table):
+    return [[texts(c, ".//w:t") for c in row.findall("w:tc", NS)]
+            for row in table.findall("w:tr", NS)]
+
+
+def docx_content(path):
+    body = docx_body(path)
+    paragraphs = body.findall("w:p", NS)
+    styles = [p.find("w:pPr/w:pStyle", NS) for p in paragraphs]
+    return (
+        [texts(p, ".//w:t") for p in paragraphs],
+        [word_rows(table) for table in body.findall("w:tbl", NS)],
+        [s.get(f"{{{NS['w']}}}val") if s is not None else None for s in styles],
+    )
+
+
+def docx_table(path, caption):
+    matches = []
+    for i, table in enumerate(docx_body(path).findall("w:tbl", NS), 1):
+        marker = table.find("w:tblPr/w:tblCaption", NS)
+        if marker is not None and marker.get(f"{{{NS['w']}}}val") == caption:
+            matches.append((i, word_rows(table)))
+    if len(matches) != 1:
+        raise ValueError(f"{path.name}: expected one table with caption {caption!r}")
+    return matches[0]
+
+
+def pptx_chart(path, name):
     with ZipFile(path) as package:
         presentation = "ppt/presentation.xml"
-        slide_ref = xml(package, presentation).find("p:sldIdLst/p:sldId", {"p": "http://schemas.openxmlformats.org/presentationml/2006/main"})
         relationship_id = f"{{{NS['r']}}}id"
-        slide_part = related_part(package, presentation, slide_ref.attrib[relationship_id])
-        slide = xml(package, slide_part)
-        chart_ref = slide.find(".//c:chart", NS)
-        chart = xml(package, related_part(package, slide_part, chart_ref.attrib[relationship_id]))
-    series = chart.find(".//c:ser", NS)
-    categories = [p.text for p in series.findall("c:cat//c:pt/c:v", NS)]
-    values = [int(p.text) for p in series.findall("c:val//c:pt/c:v", NS)]
-    title = texts(chart.find(".//c:title", NS), ".//a:t")
-    return title, categories, values, texts(slide, ".//a:t")
+        matches = []
+        for i, slide_ref in enumerate(xml(package, presentation).findall("p:sldIdLst/p:sldId", NS), 1):
+            slide_part = related_part(package, presentation, slide_ref.attrib[relationship_id])
+            slide = xml(package, slide_part)
+            for frame in slide.findall(".//p:graphicFrame", NS):
+                properties = frame.find("p:nvGraphicFramePr/p:cNvPr", NS)
+                chart_ref = frame.find(".//c:chart", NS)
+                if properties.get("name") != name or chart_ref is None:
+                    continue
+                chart = xml(package, related_part(package, slide_part, chart_ref.attrib[relationship_id]))
+                series = chart.find(".//c:ser", NS)
+                matches.append({
+                    "target": f"/slide[{i}]/chart[@id={properties.attrib['id']}]",
+                    "title": texts(chart.find(".//c:title", NS), ".//a:t"),
+                    "categories": [p.text for p in series.findall("c:cat//c:pt/c:v", NS)],
+                    "values": [int(p.text) for p in series.findall("c:val//c:pt/c:v", NS)],
+                    "slide_text": texts(slide, ".//a:t"),
+                })
+    if len(matches) != 1:
+        raise ValueError(f"{path.name}: expected one chart named {name!r}")
+    return matches[0]

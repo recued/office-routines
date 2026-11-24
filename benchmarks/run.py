@@ -14,10 +14,10 @@ import tempfile
 import time
 from collections import defaultdict
 
-from artifacts import docx_content, pptx_chart, xlsx_rows
+from artifacts import docx_content, docx_table, pptx_chart, xlsx_rows
 
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "v1.json"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "v2.json"
 TASKS = ("compare-exports", "generate-invoices", "refresh-report")
 CASES = ("initial", "repeat")
 BALANCE_HEADER = ["Order ID", "Ordered", "Shipped", "Outstanding", "Status"]
@@ -25,7 +25,10 @@ INVOICE_HEADER = ["Description", "Quantity", "Unit price", "Line amount"]
 REGISTER_HEADER = ["Invoice ID", "Customer", "Total cents"]
 REPORT_TITLE = "Orders awaiting shipment"
 OWNER_NOTE = "Review with the branch leads before Friday"
-REGIONS = ["North", "South"]
+LINE_CAPTION = "Invoice line items"
+WORD_CAPTION = "Outstanding by region"
+CHART_NAME = "outstanding_by_region"
+DECOY_TABLE = [["Owner notes"], ["Keep this reference table"]]
 
 
 class OfficeCLI:
@@ -94,31 +97,50 @@ def prepare(cli, task, fixture, inputs):
                   fixture["items"])
         template = inputs / "invoice.docx"
         cli.run("create", template)
-        cli.batch(template, [
+        steps = [
             add("/body", "paragraph", text="Invoice {{invoice_id}} for {{customer}}",
                 style="Heading 1"),
             add("/body", "paragraph", text="Issued {{date}}"),
-            add("/body", "table", data=",".join(INVOICE_HEADER)),
+        ]
+        if fixture.get("decoy_table"):
+            steps.append(add("/body", "table", data=";".join(row[0] for row in DECOY_TABLE),
+                             caption="Reference"))
+        steps.extend([
+            add("/body", "table", data=",".join(fixture.get("line_headers", INVOICE_HEADER)),
+                caption=LINE_CAPTION),
             add("/body", "paragraph", text="Total {{total}}"),
             add("/body", "paragraph", text="Payment due within 30 days"),
         ])
+        cli.batch(template, steps)
     else:
         write_csv(inputs / "regions.csv", ["Region", "Outstanding"], fixture["regions"])
         note = inputs / "report.docx"
         cli.run("create", note)
-        cli.batch(note, [
+        steps = [
             add("/body", "paragraph", text="Outstanding orders "),
             add("/body/p[1]", "bookmark", name="outstanding", text="99"),
-            add("/body", "paragraph", text=OWNER_NOTE),
-        ])
+            add("/body", "paragraph", text=OWNER_NOTE, style="Heading 2"),
+        ]
+        if fixture.get("decoy_table"):
+            steps.append(add("/body", "table", data=";".join(row[0] for row in DECOY_TABLE),
+                             caption="Reference"))
+        rows = ["Region,Outstanding", *(region + ",0" for region in fixture["word_regions"])]
+        steps.append(add("/body", "table", caption=WORD_CAPTION, data=";".join(rows)))
+        cli.batch(note, steps)
         deck = inputs / "report.pptx"
         cli.run("create", deck)
-        cli.batch(deck, [
+        steps = [
             add("/", "slide"),
             add("/slide[1]", "shape", text=OWNER_NOTE),
-            add("/slide[1]", "chart", chartType="column", title=REPORT_TITLE,
-                categories=",".join(REGIONS), data="Outstanding:4,7"),
-        ])
+        ]
+        if fixture.get("decoy_chart"):
+            steps.append(add("/slide[1]", "chart", chartType="column", title="Historical snapshot",
+                             name="historical_snapshot", categories="North,South", data="Historical:22,35"))
+        steps.append(
+            add("/slide[1]", "chart", chartType="column", title=REPORT_TITLE, name=CHART_NAME,
+                categories=",".join(fixture["chart_regions"]), data="Outstanding:4,7"),
+        )
+        cli.batch(deck, steps)
 
 
 def read_orders(cli, path):
@@ -171,6 +193,8 @@ def generate_invoices(cli, inputs, output):
         quantity, unit = int(row["Quantity"]), int(row["Unit cents"])
         items[row["Invoice ID"]].append((row["Description"], quantity, unit))
     register = [REGISTER_HEADER]
+    table_index, table = docx_table(inputs / "invoice.docx", LINE_CAPTION)
+    positions = [INVOICE_HEADER.index(name) for name in table[0]]
     for invoice in sorted(csv_records(inputs / "invoices.csv"), key=lambda row: row["Invoice ID"]):
         key = invoice["Invoice ID"]
         total = sum(quantity * unit for _, quantity, unit in items[key])
@@ -178,9 +202,12 @@ def generate_invoices(cli, inputs, output):
         data = {"invoice_id": key, "customer": invoice["Customer"],
                 "date": invoice["Issued"], "total": money(total)}
         cli.run("merge", inputs / "invoice.docx", file, "--data", json.dumps(data))
-        cli.batch(file, [add("/body/tbl[1]", "row", c1=description, c2=str(quantity),
-                             c3=money(unit), c4=money(quantity * unit))
-                         for description, quantity, unit in items[key]])
+        edits = []
+        for description, quantity, unit in items[key]:
+            values = [description, str(quantity), money(unit), money(quantity * unit)]
+            columns = {f"c{index}": values[position] for index, position in enumerate(positions, 1)}
+            edits.append(add(f"/body/tbl[{table_index}]", "row", **columns))
+        cli.batch(file, edits)
         register.append([key, invoice["Customer"], total])
     write_xlsx(cli, output / "register.xlsx", register)
 
@@ -190,9 +217,15 @@ def refresh_report(cli, inputs, output):
     note, deck = output / "report.docx", output / "report.pptx"
     shutil.copyfile(inputs / note.name, note)
     shutil.copyfile(inputs / deck.name, deck)
-    cli.batch(note, [edit("/bookmark[@name=outstanding]", text=str(sum(totals.values())))])
-    cli.batch(deck, [edit("/slide[1]/chart[1]", **{
-        "series1.values": ",".join(str(totals[region]) for region in REGIONS),
+    index, table = docx_table(note, WORD_CAPTION)
+    cli.batch(note, [
+        edit("/bookmark[@name=outstanding]", text=str(sum(totals.values()))),
+        *(edit(f"/body/tbl[{index}]/tr[{row}]/tc[2]", text=str(totals[values[0]]))
+          for row, values in enumerate(table[1:], 2)),
+    ])
+    chart = pptx_chart(deck, CHART_NAME)
+    cli.batch(deck, [edit(chart["target"], **{
+        "series1.values": ",".join(str(totals[region]) for region in chart["categories"]),
     })])
 
 
@@ -208,26 +241,44 @@ def equal(label, actual, expected):
         raise ValueError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
-def check(task, fixture, output):
+def check(task, fixture, inputs, output):
     if task == "compare-exports":
         equal("outstanding workbook", xlsx_rows(output / "outstanding.xlsx"),
               [BALANCE_HEADER, *fixture["expected"]])
     elif task == "generate-invoices":
         names = sorted(path.name for path in output.glob("*.docx"))
         equal("invoice files", names, sorted(item["register"][0] + ".docx" for item in fixture["expected"]))
+        headers = fixture.get("line_headers", INVOICE_HEADER)
+        positions = [INVOICE_HEADER.index(name) for name in headers]
+        decoy = [DECOY_TABLE] if fixture.get("decoy_table") else []
+        _, _, styles = docx_content(inputs / "invoice.docx")
         for item in fixture["expected"]:
             key = item["register"][0]
-            fields, tables = docx_content(output / (key + ".docx"))
+            fields, tables, output_styles = docx_content(output / (key + ".docx"))
             equal(f"{key} fields", fields, item["fields"])
-            equal(f"{key} line items", tables, [[INVOICE_HEADER, *item["rows"]]])
+            rows = [[row[i] for i in positions] for row in item["rows"]]
+            equal(f"{key} line items and existing tables", tables, [*decoy, [headers, *rows]])
+            equal(f"{key} paragraph styles", output_styles, styles)
         equal("invoice register", xlsx_rows(output / "register.xlsx"),
               [REGISTER_HEADER, *(item["register"] for item in fixture["expected"])])
     else:
-        fields, tables = docx_content(output / "report.docx")
+        fields, tables, styles = docx_content(output / "report.docx")
+        _, _, old_styles = docx_content(inputs / "report.docx")
+        counts = dict(zip(fixture["chart_regions"], fixture["expected_values"]))
+        expected_rows = [["Region", "Outstanding"], *[
+            [region, str(counts[region])] for region in fixture["word_regions"]
+        ]]
+        expected_tables = [DECOY_TABLE, expected_rows] if fixture.get("decoy_table") else [expected_rows]
         equal("Word report", (fields, tables),
-              ([f"Outstanding orders {fixture['expected_total']}", OWNER_NOTE], []))
-        equal("PowerPoint report", pptx_chart(output / "report.pptx"),
-              (REPORT_TITLE, REGIONS, fixture["expected_values"], OWNER_NOTE))
+              ([f"Outstanding orders {fixture['expected_total']}", OWNER_NOTE], expected_tables))
+        equal("Word report paragraph styles", styles, old_styles)
+        chart = pptx_chart(output / "report.pptx", CHART_NAME)
+        expected = pptx_chart(inputs / "report.pptx", CHART_NAME)
+        expected["values"] = fixture["expected_values"]
+        equal("PowerPoint report", chart, expected)
+        if fixture.get("decoy_chart"):
+            equal("historical chart", pptx_chart(output / "report.pptx", "historical_snapshot"),
+                  pptx_chart(inputs / "report.pptx", "historical_snapshot"))
 
 
 def hashes(directory):
@@ -273,7 +324,7 @@ def timed_attempt(lane, task, case, round_number, command, inputs, output, fixtu
     if attempt["exit_passed"]:
         try:
             equal("original input files", hashes(inputs), before)
-            check(task, fixture, output)
+            check(task, fixture, inputs, output)
             attempt["artifact_passed"] = True
         except Exception as failure:
             attempt["error"] = str(failure)
@@ -330,7 +381,8 @@ def main():
                         run = orig.parent / f"{round_number}-{lane}"
                         inputs, output = run / "inputs", run / "output"
                         shutil.copytree(orig, inputs)
-                        output.mkdir()
+                        if lane == "officecli":
+                            output.mkdir()
                         receipt["attempts"].append(timed_attempt(
                             lane, task, case, round_number, candidate, inputs, output, fixture, env,
                         ))
