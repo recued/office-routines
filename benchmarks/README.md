@@ -138,6 +138,26 @@ comparison still made two OfficeCLI calls to produce its workbook. A small
 fixture establishes the job and cache behavior. Larger inputs will measure
 the value of keeping parsed data in memory.
 
+### Saved jobs across two Macs
+
+Build `38f97e6` passed all 16 paired saved-job attempts on each Mac. Each
+median covers the initial and changed fixture once per route. The first Mac
+used OfficeCLI 1.0.143 and `m1max` used its installed OfficeCLI 1.0.160.
+
+| Job | First Mac OfficeCLI | First Mac OfficeRelay | m1max OfficeCLI | m1max OfficeRelay |
+| --- | ---: | ---: | ---: | ---: |
+| Compare exports | 772 ms | 647 ms | 1,077 ms | 902 ms |
+| Combine files | 735 ms | 34 ms | 1,081 ms | 56 ms |
+| Generate invoices | 1,651 ms | 1,637 ms | 2,333 ms | 2,361 ms |
+| Refresh a report | 681 ms | 784 ms | 960 ms | 1,039 ms |
+
+In the one-round session check on the first Mac, all 24 artifacts passed.
+OfficeCLI opened the resident workbook in 295–334 ms. OfficeRelay started
+its MCP sessions in 7–8 ms. Both routes reuse their prepared workflow. A
+repeat from OfficeRelay MCP takes one tool call with the job path, source
+directory, and a new output path. The reference also takes one script
+invocation with the input and output paths.
+
 ## Large saved inputs
 
 ```sh
@@ -152,16 +172,17 @@ and catalog count. The job uses a 1 MiB initial SQLite page budget and a
 128 MiB combined scratch budget. The runner checks both sequential routes
 and runs the two OfficeRelay cases simultaneously to sample their total RSS.
 
-On macOS arm64 with OfficeCLI 1.0.143, all six runs passed the independent
-artifact checks. Each sequential figure is one observed run.
+On the first Mac with OfficeCLI 1.0.143 and OfficeRelay build `38f97e6`, all
+six runs passed the independent artifact checks. Each sequential figure
+is one observed run.
 
 | Input | OfficeCLI time | OfficeRelay time | OfficeCLI sampled RSS | OfficeRelay sampled RSS | OfficeRelay peak scratch |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 50,000 transactions | 19.96 s | 4.16 s | 229.4 MiB | 117.1 MiB | 34.5 MiB |
-| 60,000 transactions | 18.35 s | 4.33 s | 235.6 MiB | 104.0 MiB | 41.1 MiB |
+| 50,000 transactions | 4.17 s | 0.78 s | 265.0 MiB | 126.7 MiB | 34.4 MiB |
+| 60,000 transactions | 7.23 s | 0.90 s | 289.0 MiB | 127.4 MiB | 41.1 MiB |
 
 OfficeCLI made three calls per job and OfficeRelay made zero. The parallel
-runs overlapped for 5.21 seconds and peaked at 147.3 MiB total sampled RSS
+runs overlapped for 2.36 seconds and peaked at 161.1 MiB total sampled RSS
 including the runner. Both stayed within their respective scratch budgets.
 
 ## Update an existing workbook
@@ -177,14 +198,15 @@ verifies styles, formulas, unrelated cells, and the original template. It
 checks booleans, a cleared cell, text with a leading equals sign, and an
 amount that requires exact text storage.
 
-On macOS arm64 with OfficeCLI 1.0.143, both cases passed on both routes.
-OfficeRelay made one OfficeCLI call per run. The reference read the table
-and then ran a batch, for two calls. Each case ran once per route.
+With build `38f97e6`, both cases passed on both routes on two Macs and in the
+Debian arm64 container. OfficeRelay made one OfficeCLI call per run. The
+reference read the table and then ran a batch, for two calls. Each case ran
+once per route. The first Mac recorded these times and process-tree samples.
 
 | Input | OfficeCLI time | OfficeRelay time | OfficeCLI sampled RSS | OfficeRelay sampled RSS |
 | --- | ---: | ---: | ---: | ---: |
-| Initial layout | 844 ms | 472 ms | 157.2 MiB | 173.7 MiB |
-| Changed layout | 847 ms | 472 ms | 157.1 MiB | 174.3 MiB |
+| Initial layout | 656 ms | 310 ms | 156.1 MiB | 173.1 MiB |
+| Changed layout | 553 ms | 299 ms | 156.6 MiB | 173.0 MiB |
 
 ## Qualification work
 
