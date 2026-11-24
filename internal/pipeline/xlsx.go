@@ -71,7 +71,7 @@ func (stream *xlsxStream) row(number int, text []string, values []any) error {
 			switch column.Type {
 			case "integer", "decimal":
 				number := values[i].(int64)
-				if number >= -999_999_999_999_999 && number <= 999_999_999_999_999 {
+				if number >= -excelIntegerLimit && number <= excelIntegerLimit {
 					style := 0
 					if column.Type == "decimal" {
 						style = stream.styles[column.Scale]

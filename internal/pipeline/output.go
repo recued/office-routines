@@ -24,10 +24,14 @@ type splitFile struct {
 	Rows int       `json:"rows"`
 }
 
-func (run *engine) export(ctx context.Context, stage string, output Output) (int, int, error) {
+func (run *engine) export(ctx context.Context, inputs, stage string, output Output) (int, int, error) {
 	table, err := run.table(output.Table)
 	if err != nil {
 		return 0, 0, err
+	}
+	if output.Update != nil {
+		rows, err := run.patchWorkbook(ctx, table, inputs, stage, output)
+		return 1, rows, err
 	}
 	if len(output.SplitBy) == 0 {
 		if output.Folder != "" || output.Format != "" || !baseName(output.File) {

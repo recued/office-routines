@@ -240,7 +240,7 @@ func (reader *Reader) scan(ctx context.Context, path string, input io.ReaderAt, 
 }
 
 type sheetRead struct {
-	window rowWindow
+	window ooxml.ExcelTableBounds
 	read   *fileRead
 	table  string
 }
@@ -255,14 +255,14 @@ func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size 
 	sheets := make(map[string][]sheetRead)
 	for _, read := range reads {
 		selection := read.projection.Selection
-		window := rowWindow{firstRow: 1}
+		window := ooxml.ExcelTableBounds{FirstRow: 1}
 		var sheet, tableName string
 		if selection.Table != "" {
 			table, err := book.Table(selection.Sheet, selection.Table)
 			if err != nil {
 				return err
 			}
-			window, err = tableWindow(table)
+			window, err = table.Bounds()
 			if err != nil {
 				return err
 			}
@@ -283,16 +283,16 @@ func (reader *Reader) scanWorkbook(ctx context.Context, input io.ReaderAt, size 
 		if err := book.Rows(ctx, sheet, reader.Scratch, func(number int, row []string) error {
 			for _, selected := range sheets[sheet] {
 				window := selected.window
-				if number < window.firstRow || window.lastRow > 0 && number > window.lastRow {
+				if number < window.FirstRow || window.LastRow > 0 && number > window.LastRow {
 					continue
 				}
 				fields := row
-				if window.firstColumn > 0 {
-					fields = row[min(window.firstColumn-1, len(row)):min(window.lastColumn, len(row))]
+				if window.FirstColumn > 0 {
+					fields = row[min(window.FirstColumn-1, len(row)):min(window.LastColumn, len(row))]
 				}
 				format := Format{Workbook: true, Date1904: book.Date1904,
-					Sheet: sheet, Table: selected.table, RowOffset: window.firstRow - 1}
-				if err := selected.read.projector.accept(number-window.firstRow+1, fields, format); err != nil {
+					Sheet: sheet, Table: selected.table, RowOffset: window.FirstRow - 1}
+				if err := selected.read.projector.accept(number-window.FirstRow+1, fields, format); err != nil {
 					return err
 				}
 			}

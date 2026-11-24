@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "initial": {
+    "origin": ["A", 1],
+    "headers": ["Item", "Stock", "Cost", "Active", "Note", "Owner"],
+    "items": ["0010", "B-05", "Archived"],
+    "incoming": [
+      [["0010", 1, "0.95", "false", "old estimate"], ["B-05", 4, "1.26", "true", "À revoir"]],
+      [["0010", 7, "1.05", "true", "=2+2"]]
+    ],
+    "updated": {
+      "0010": [7, "1.05", true, "=2+2"],
+      "B-05": [4, "1.26", true, "À revoir"]
+    }
+  },
+  "repeat": {
+    "origin": ["D", 5],
+    "headers": ["Owner", "Active", "Stock", "Note", "Item", "Cost"],
+    "items": ["Archived", "B-05", "0010"],
+    "incoming": [
+      [["0010", 37, "1.20", "false", "ship Tuesday"], ["B-05", 4, "0.26", "true", "clear this"]],
+      [["B-05", 10, "92233720368547758.07", "false", ""]]
+    ],
+    "updated": {
+      "0010": [37, "1.20", false, "ship Tuesday"],
+      "B-05": [10, "92233720368547758.07", false, null]
+    }
+  }
+}

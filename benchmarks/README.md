@@ -164,6 +164,28 @@ OfficeCLI made three calls per job and OfficeRelay made zero. The parallel
 runs overlapped for 5.21 seconds and peaked at 147.3 MiB total sampled RSS
 including the runner. Both stayed within their respective scratch budgets.
 
+## Update an existing workbook
+
+```sh
+python3 benchmarks/workbook_update.py --out .benchmarks/workbook-update.json
+```
+
+The [job](jobs/update-workbook.json) applies the latest CSV change for each
+item to a named table in a copy of the workbook. The second input moves the
+table, reorders the columns, and changes the rows. The independent checker
+verifies styles, formulas, unrelated cells, and the original template. It
+checks booleans, a cleared cell, text with a leading equals sign, and an
+amount that requires exact text storage.
+
+On macOS arm64 with OfficeCLI 1.0.143, both cases passed on both routes.
+OfficeRelay made one OfficeCLI call per run. The reference read the table
+and then ran a batch, for two calls. Each case ran once per route.
+
+| Input | OfficeCLI time | OfficeRelay time | OfficeCLI sampled RSS | OfficeRelay sampled RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Initial layout | 844 ms | 472 ms | 157.2 MiB | 173.7 MiB |
+| Changed layout | 847 ms | 472 ms | 157.1 MiB | 174.3 MiB |
+
 ## Qualification work
 
 Compare setup and repeat effort on real jobs with the user's current

@@ -218,7 +218,7 @@ func checkLiveOutput(ctx context.Context, excel data.LiveExcel, spec Spec) (*Liv
 		return nil, version, fmt.Errorf("a live write is one output; run saved exports as a separate job")
 	}
 	output := spec.Outputs[0]
-	if output.File != "" || output.Folder != "" || output.Format != "" || len(output.SplitBy) != 0 || spec.Output != "" {
+	if output.File != "" || output.Folder != "" || output.Format != "" || len(output.SplitBy) != 0 || spec.Output != "" || output.Update != nil {
 		return nil, version, fmt.Errorf("choose live table output or a saved path")
 	}
 	target := output.Live
@@ -238,32 +238,16 @@ func (run *engine) patchLive(ctx context.Context, name string, target LiveTarget
 	if err != nil {
 		return receipt, err
 	}
-	payload := data.LivePatch{Workbook: target.Workbook, Table: target.Table, Version: version}
-	payload.Headers, err = headerMap(table.columns, target.Columns)
+	headers, keys, err := outputColumns(table, target.Columns, target.Keys)
 	if err != nil {
 		return receipt, err
 	}
-	seen := make(map[string]bool)
-	for _, header := range payload.Headers {
-		key := strings.ToLower(header)
-		if seen[key] || strings.TrimSpace(key) == "" {
-			return receipt, fmt.Errorf("each live output column requires a distinct target header")
-		}
-		seen[key] = true
+	payload := data.LivePatch{Workbook: target.Workbook, Table: target.Table, Version: version, Headers: headers}
+	for _, index := range keys {
+		payload.Keys = append(payload.Keys, headers[index])
 	}
-	for _, key := range target.Keys {
-		index, err := table.column(key)
-		if err != nil {
-			return receipt, err
-		}
-		header := payload.Headers[index]
-		if slices.Contains(payload.Keys, header) {
-			return receipt, fmt.Errorf("key column %q is listed twice", key)
-		}
-		payload.Keys = append(payload.Keys, header)
-	}
-	if len(payload.Headers) <= len(payload.Keys) || len(payload.Headers) > data.MaxLivePatchCells {
-		return receipt, fmt.Errorf("live output needs at least one value column within the %d-cell patch limit", data.MaxLivePatchCells)
+	if len(headers) > data.MaxLivePatchCells {
+		return receipt, fmt.Errorf("live output exceeds the %d-cell patch limit", data.MaxLivePatchCells)
 	}
 	maxRows := data.MaxLivePatchCells / len(payload.Headers)
 	bytes := 0
@@ -313,9 +297,8 @@ func liveCell(column Column, value any) (any, error) {
 	}
 	switch column.Type {
 	case "integer", "decimal":
-		const excelDigits = 999_999_999_999_999
 		number := value.(int64)
-		if number < -excelDigits || number > excelDigits {
+		if number < -excelIntegerLimit || number > excelIntegerLimit {
 			return column.text(value), nil
 		}
 		if column.Type == "decimal" {

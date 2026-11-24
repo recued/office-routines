@@ -56,10 +56,10 @@ func refreshReport(ctx context.Context, reader *data.Reader, client *officecli.C
 	err = writeBundle(ctx, output, func(stage string) error {
 		note := filepath.Join(stage, filepath.Base(word))
 		presentation := filepath.Join(stage, filepath.Base(deck))
-		if err := copyTemplate(word, note); err != nil {
+		if err := data.CopySaved(word, note); err != nil {
 			return err
 		}
-		if err := copyTemplate(deck, presentation); err != nil {
+		if err := data.CopySaved(deck, presentation); err != nil {
 			return err
 		}
 		if err := refreshWord(ctx, client, spec, note, totals, overall); err != nil {

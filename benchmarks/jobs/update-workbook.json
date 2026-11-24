@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [{
+    "name": "incoming",
+    "files": [{"path": "updates", "glob": "*.csv"}],
+    "columns": [
+      {"name": "key", "type": "text"},
+      {"name": "stock", "type": "integer"},
+      {"name": "amount", "type": "decimal", "scale": 2},
+      {"name": "active", "type": "boolean"},
+      {"name": "note", "type": "text", "nullable": true}
+    ]
+  }],
+  "steps": [{"name": "latest", "op": "deduplicate", "input": "incoming", "keys": ["key"], "keep": "last"}],
+  "outputs": [{
+    "table": "latest",
+    "file": "stock-report.xlsx",
+    "update": {
+      "path": "stock-template.xlsx",
+      "table": "StockReport",
+      "keys": ["key"],
+      "columns": {"key": "Item", "stock": "Stock", "amount": "Cost", "active": "Active", "note": "Note"}
+    }
+  }]
+}

@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/xuri/excelize/v2"
 	"officerelay/internal/staging"
 )
 
@@ -16,6 +17,32 @@ type ExcelTable struct {
 	Sheet  string
 	Range  string
 	Totals int
+}
+
+type ExcelTableBounds struct {
+	FirstRow, LastRow       int
+	FirstColumn, LastColumn int
+}
+
+// Bounds includes the header and excludes the totals row.
+func (table ExcelTable) Bounds() (ExcelTableBounds, error) {
+	start, end, ok := strings.Cut(table.Range, ":")
+	if !ok {
+		return ExcelTableBounds{}, fmt.Errorf("invalid table range %q", table.Range)
+	}
+	firstColumn, firstRow, err := excelize.CellNameToCoordinates(start)
+	if err != nil {
+		return ExcelTableBounds{}, err
+	}
+	lastColumn, lastRow, err := excelize.CellNameToCoordinates(end)
+	if err != nil {
+		return ExcelTableBounds{}, err
+	}
+	lastRow -= table.Totals
+	if lastRow < firstRow || lastColumn < firstColumn || lastColumn > excelize.MaxColumns || lastRow > excelize.TotalRows {
+		return ExcelTableBounds{}, fmt.Errorf("invalid bounds for table range %s", table.Range)
+	}
+	return ExcelTableBounds{firstRow, lastRow, firstColumn, lastColumn}, nil
 }
 
 type tableDefinition struct {

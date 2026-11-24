@@ -73,6 +73,34 @@ A split output specifies `folder`, `format`, and `split_by` columns. Its
 `groups.json` maps group keys to files and row counts. All output paths are
 new. Relative source paths start at the job file's directory or `--inputs`.
 
+## Update a table in a saved workbook
+
+Use an `update` output to put combined data into a named table in a copy of
+an existing workbook. Identify the result keys and map the other result
+columns to the target headers. The table can move or reorder its columns
+between runs. Each result key must match exactly one existing table row.
+
+```json
+{
+  "table": "totals",
+  "file": "updated-report.xlsx",
+  "update": {
+    "path": "report-template.xlsx",
+    "table": "Totals",
+    "keys": ["branch"],
+    "columns": {"branch":"Branch","shipments":"Shipments","total":"Amount"}
+  }
+}
+```
+
+Add `sheet` inside `update` to require a specific worksheet. Keys identify
+rows. The other result columns supply values, and a null clears a cell.
+Formula cells and duplicate or missing matches cause the job to fail before
+the results directory is published. OfficeCLI applies one batch to the copy.
+OfficeRelay reopens it to check the matched rows, typed values, cell styles,
+and table location. The batch accepts up to 20,000 result cells and 8 MiB of
+serialized result rows. Dates use ISO text and large exact decimals use text.
+
 ## Storage and repeat runs
 
 The job opens each resolved saved file once. It streams each requested

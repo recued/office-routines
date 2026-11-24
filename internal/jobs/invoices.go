@@ -79,7 +79,7 @@ func generateInvoices(ctx context.Context, reader *data.Reader, client *officecl
 			return err
 		}
 		template := filepath.Join(private, "template.docx")
-		if err := copyTemplate(input, template); err != nil {
+		if err := data.CopySaved(input, template); err != nil {
 			return err
 		}
 		snapshot, err := ooxml.ReadWord(template)

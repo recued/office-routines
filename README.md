@@ -39,7 +39,8 @@ are supported.
   master with multiple shipment files and writes an editable XLSX.
 - [Combine files](docs/pipelines.md) composes typed table operations over
   saved XLSX sources and folders of CSVs. It can save several checked
-  workbooks and split files from the same loaded tables.
+  workbooks and split files from the same loaded tables. It can also update
+  a named table in a copy of an existing workbook.
 - [Generate invoices](benchmarks/jobs/generate-invoices.json) fills the
   `{{invoice_id}}`, `{{customer}}`, `{{date}}`, and `{{total}}` fields
   in a Word template. It adds line items to a captioned table with a header

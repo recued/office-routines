@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xuri/excelize/v2"
 	"officerelay/internal/ooxml"
 	"officerelay/internal/staging"
 )
@@ -82,33 +81,6 @@ func csvRows(ctx context.Context, file io.Reader, visit func(int, []string) erro
 			return fmt.Errorf("row %d: %w", number, err)
 		}
 	}
-}
-
-type rowWindow struct {
-	firstRow    int
-	lastRow     int
-	firstColumn int
-	lastColumn  int
-}
-
-func tableWindow(table ooxml.ExcelTable) (rowWindow, error) {
-	start, end, ok := strings.Cut(table.Range, ":")
-	if !ok {
-		return rowWindow{}, fmt.Errorf("invalid table range %q", table.Range)
-	}
-	firstColumn, firstRow, err := excelize.CellNameToCoordinates(start)
-	if err != nil {
-		return rowWindow{}, err
-	}
-	lastColumn, lastRow, err := excelize.CellNameToCoordinates(end)
-	if err != nil {
-		return rowWindow{}, err
-	}
-	lastRow -= table.Totals
-	if lastRow < firstRow || lastColumn < firstColumn {
-		return rowWindow{}, fmt.Errorf("invalid bounds for table range %s", table.Range)
-	}
-	return rowWindow{firstRow, lastRow, firstColumn, lastColumn}, nil
 }
 
 type rowProjector struct {

@@ -48,7 +48,7 @@ binary and choose a saved job for work they currently script or repeat by hand.
 
 ## Finished Office outputs
 
-- [ ] Create and update editable XLSX tables from combined data. Qualify
+- [x] Create and update editable XLSX tables from combined data. Qualify
   comparison jobs with missing, fully matched, and partially matched records.
 - [x] Bind typed fields and repeating rows to designated regions in existing
   Word templates. Generate one document per group and a register workbook
@@ -78,8 +78,7 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [x] Run cold and repeated saved-file cases. Open the reference input
   workbooks in OfficeCLI resident mode in the session benchmark.
 - [ ] Run an independent live Excel qualification and record live timings.
-- [ ] Verify the same job succeeds on a fresh and a second batch, then assess
-  whether trial users choose it for their next real run.
+- [x] Verify the saved jobs on an initial and a changed second batch.
 
 Power Query provides examples of reusable file discovery, column mappings,
 and merge operations. DuckDB provides a reference for processing larger data

@@ -47,12 +47,21 @@ type Input struct {
 }
 
 type Output struct {
-	Table   string      `json:"table"`
-	File    string      `json:"file,omitempty"`
-	SplitBy []string    `json:"split_by,omitempty"`
-	Folder  string      `json:"folder,omitempty"`
-	Format  string      `json:"format,omitempty"`
-	Live    *LiveTarget `json:"live,omitempty"`
+	Table   string          `json:"table"`
+	File    string          `json:"file,omitempty"`
+	SplitBy []string        `json:"split_by,omitempty"`
+	Folder  string          `json:"folder,omitempty"`
+	Format  string          `json:"format,omitempty"`
+	Live    *LiveTarget     `json:"live,omitempty"`
+	Update  *WorkbookTarget `json:"update,omitempty"`
+}
+
+type WorkbookTarget struct {
+	Path    string            `json:"path"`
+	Sheet   string            `json:"sheet,omitempty"`
+	Table   string            `json:"table"`
+	Keys    []string          `json:"keys"`
+	Columns map[string]string `json:"columns,omitempty"`
 }
 
 type LiveTarget struct {
@@ -72,6 +81,7 @@ func (spec Spec) HasLiveOutput() bool {
 }
 
 type Result struct {
+	OfficeCLICalls   int             `json:"-"`
 	Rows             int             `json:"rows"`
 	Files            int             `json:"files"`
 	SourceReads      int             `json:"source_reads"`
@@ -82,6 +92,8 @@ type Result struct {
 	SQLiteLimitBytes int64           `json:"sqlite_memory_limit_bytes"`
 	Live             *data.LiveWrite `json:"live,omitempty"`
 }
+
+const excelIntegerLimit = 999_999_999_999_999
 
 func checkColumns(columns []Column) error {
 	if len(columns) == 0 {

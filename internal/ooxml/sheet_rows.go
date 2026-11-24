@@ -119,18 +119,57 @@ func EncodeExcelText(value string) string {
 }
 
 type excelRow struct {
-	Index int `xml:"r,attr"`
-	Cells []struct {
-		Address string     `xml:"r,attr"`
-		Type    string     `xml:"t,attr"`
-		Value   string     `xml:"v"`
-		Inline  *excelText `xml:"is"`
-		Formula *string    `xml:"f"`
-	} `xml:"c"`
+	Index int              `xml:"r,attr"`
+	Cells []serializedCell `xml:"c"`
+}
+
+type serializedCell struct {
+	Address string     `xml:"r,attr"`
+	Type    string     `xml:"t,attr"`
+	Style   int        `xml:"s,attr"`
+	Value   string     `xml:"v"`
+	Inline  *excelText `xml:"is"`
+	Formula *string    `xml:"f"`
+}
+
+type ExcelCell struct {
+	Value   string
+	Type    string
+	Style   int
+	Formula *string
 }
 
 // Rows streams one worksheet and emits blank rows for gaps in its coordinates.
 func (book *Workbook) Rows(ctx context.Context, name string, area *staging.Area, visit func(int, []string) error) error {
+	return book.scanRows(ctx, name, func(row excelRow) error {
+		var values []string
+		if err := book.rowCells(ctx, row, area, func(column int, cell ExcelCell) {
+			if cell.Value != "" || cell.Formula != nil {
+				values = append(values, make([]string, column-len(values)-1)...)
+				values = append(values, cell.Value)
+			}
+		}); err != nil {
+			return err
+		}
+		return visit(row.Index, values)
+	})
+}
+
+// Cells streams saved values along with the cell type, style, and formula.
+func (book *Workbook) Cells(ctx context.Context, name string, area *staging.Area, visit func(int, []ExcelCell) error) error {
+	return book.scanRows(ctx, name, func(row excelRow) error {
+		var values []ExcelCell
+		if err := book.rowCells(ctx, row, area, func(column int, cell ExcelCell) {
+			values = append(values, make([]ExcelCell, column-len(values)-1)...)
+			values = append(values, cell)
+		}); err != nil {
+			return err
+		}
+		return visit(row.Index, values)
+	})
+}
+
+func (book *Workbook) scanRows(ctx context.Context, name string, visit func(excelRow) error) error {
 	sheet, err := book.worksheet(name)
 	if err != nil {
 		return err
@@ -174,15 +213,11 @@ func (book *Workbook) Rows(ctx context.Context, name string, area *staging.Area,
 					return fmt.Errorf("invalid worksheet row %d", row.Index)
 				}
 				for last++; last < row.Index; last++ {
-					if err := visit(last, nil); err != nil {
+					if err := visit(excelRow{Index: last}); err != nil {
 						return fmt.Errorf("row %d: %w", last, err)
 					}
 				}
-				values, err := book.rowValues(ctx, row, area)
-				if err == nil {
-					err = visit(last, values)
-				}
-				if err != nil {
+				if err := visit(row); err != nil {
 					return fmt.Errorf("row %d: %w", last, err)
 				}
 			}
@@ -194,8 +229,7 @@ func (book *Workbook) Rows(ctx context.Context, name string, area *staging.Area,
 	}
 }
 
-func (book *Workbook) rowValues(ctx context.Context, row excelRow, area *staging.Area) ([]string, error) {
-	var values []string
+func (book *Workbook) rowCells(ctx context.Context, row excelRow, area *staging.Area, visit func(int, ExcelCell)) error {
 	column := 0
 	bytes := 0
 	for _, cell := range row.Cells {
@@ -203,15 +237,15 @@ func (book *Workbook) rowValues(ctx context.Context, row excelRow, area *staging
 		if cell.Address != "" {
 			addressColumn, addressRow, err := excelize.CellNameToCoordinates(cell.Address)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if addressRow != row.Index || addressColumn <= column {
-				return nil, fmt.Errorf("invalid or unordered cell %s", cell.Address)
+				return fmt.Errorf("invalid or unordered cell %s", cell.Address)
 			}
 			next = addressColumn
 		}
 		if next > excelize.MaxColumns {
-			return nil, fmt.Errorf("worksheet exceeds Excel's column limit")
+			return fmt.Errorf("worksheet exceeds Excel's column limit")
 		}
 		column = next
 		value := cell.Value
@@ -220,11 +254,11 @@ func (book *Workbook) rowValues(ctx context.Context, row excelRow, area *staging
 			if value != "" {
 				index, err := strconv.Atoi(strings.TrimSpace(value))
 				if err != nil {
-					return nil, fmt.Errorf("invalid shared string index %q", value)
+					return fmt.Errorf("invalid shared string index %q", value)
 				}
 				value, err = book.sharedValue(ctx, index, area)
 				if err != nil {
-					return nil, err
+					return err
 				}
 			}
 		case "inlineStr":
@@ -234,12 +268,9 @@ func (book *Workbook) rowValues(ctx context.Context, row excelRow, area *staging
 		}
 		bytes += len(value)
 		if bytes > staging.RecordBytes {
-			return nil, fmt.Errorf("expanded Excel row exceeds %d bytes", staging.RecordBytes)
+			return fmt.Errorf("expanded Excel row exceeds %d bytes", staging.RecordBytes)
 		}
-		if value != "" || cell.Formula != nil {
-			values = append(values, make([]string, column-len(values)-1)...)
-			values = append(values, value)
-		}
+		visit(column, ExcelCell{Value: value, Type: cell.Type, Style: cell.Style, Formula: cell.Formula})
 	}
-	return values, nil
+	return nil
 }

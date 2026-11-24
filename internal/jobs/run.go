@@ -144,6 +144,7 @@ func Run(ctx context.Context, options Options, cache *data.Cache, excelConnectio
 				return receipt, err
 			}
 		}
+		client.Calls += result.OfficeCLICalls
 		count, pipelineResult = result.Rows, &result
 	default:
 		return receipt, fmt.Errorf("unsupported job kind %q", header.Kind)

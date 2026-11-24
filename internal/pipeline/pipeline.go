@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"officerelay/internal/data"
+	"officerelay/internal/officecli"
 	"officerelay/internal/staging"
 )
 
@@ -23,6 +24,7 @@ type relation struct {
 type engine struct {
 	store     *workspace
 	reader    *data.Reader
+	office    officecli.Client
 	named     map[string]relation
 	loaded    map[string]relation
 	snapshots map[liveSelection]tableSnapshot
@@ -88,7 +90,7 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 			result.Live, result.Rows = &write, write.Rows
 			break
 		}
-		files, rows, err := run.export(ctx, stage, output)
+		files, rows, err := run.export(ctx, inputs, stage, output)
 		if err != nil {
 			return result, fmt.Errorf("output from %q: %w", output.Table, err)
 		}
@@ -96,6 +98,7 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 		result.Rows += rows
 	}
 	result.SourceReads = reader.Stats.SourceReads
+	result.OfficeCLICalls = run.office.Calls
 	result.Storage = store.mode()
 	result.SnapshotBytes = snapshotBytes
 	result.ScratchPeakBytes = scratch.Peak()
