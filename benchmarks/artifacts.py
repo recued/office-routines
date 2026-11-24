@@ -1,6 +1,7 @@
 """Read the saved Office parts needed by the benchmark's independent checks."""
 
 import posixpath
+from decimal import Decimal
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -39,12 +40,7 @@ def texts(element, path):
 def xlsx_rows(path, sheet="Sheet1"):
     # Check the part a user sees under the named sheet, including cell types.
     with ZipFile(path) as package:
-        workbook = "xl/workbook.xml"
-        matches = [s for s in xml(package, workbook).findall(".//s:sheet", NS)
-                   if s.get("name") == sheet]
-        if len(matches) != 1:
-            raise ValueError(f"{path.name}: expected one sheet named {sheet}")
-        data = xml(package, related_part(package, workbook, matches[0].attrib[f"{{{NS['r']}}}id"]))
+        data = xml(package, xlsx_sheet(package, sheet))
         shared = []
         if "xl/sharedStrings.xml" in package.namelist():
             shared = [texts(item, ".//s:t") for item in xml(package, "xl/sharedStrings.xml")]
@@ -66,11 +62,35 @@ def xlsx_rows(path, sheet="Sheet1"):
                 elif kind == "str" and value is not None:
                     values.append(value)
                 elif kind in (None, "n") and value is not None:
-                    values.append(int(value))
+                    number = Decimal(value)
+                    values.append(int(number) if number == number.to_integral_value() else number)
                 else:
                     raise ValueError(f"{path.name}: unexpected {kind} cell at {address}")
             rows.append(values)
         return rows
+
+
+def xlsx_sheet(package, sheet):
+    workbook = "xl/workbook.xml"
+    matches = [node for node in xml(package, workbook).findall(".//s:sheet", NS)
+               if node.get("name") == sheet]
+    if len(matches) != 1:
+        raise ValueError(f"expected one sheet named {sheet}")
+    return related_part(package, workbook, matches[0].attrib[f"{{{NS['r']}}}id"])
+
+
+def xlsx_table_range(path, name, sheet="Sheet1"):
+    with ZipFile(path) as package:
+        worksheet = xlsx_sheet(package, sheet)
+        ranges = []
+        for table in xml(package, worksheet).findall("s:tableParts/s:tablePart", NS):
+            part = related_part(package, worksheet, table.attrib[f"{{{NS['r']}}}id"])
+            node = xml(package, part)
+            if name in (node.get("name"), node.get("displayName")):
+                ranges.append(node.attrib["ref"])
+    if len(ranges) != 1:
+        raise ValueError(f"{path.name}: expected one table named {name}")
+    return ranges[0]
 
 
 def docx_body(path):

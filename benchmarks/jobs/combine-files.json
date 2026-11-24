@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "output": "combined-results",
+  "sources": [
+    {
+      "name": "catalog",
+      "columns": [
+        {"name": "sku", "type": "text"},
+        {"name": "product", "type": "text"}
+      ],
+      "files": [
+        {"path": "catalog.xlsx", "table": "StockCatalog", "columns": {"sku": "SKU", "product": "Product"}}
+      ]
+    },
+    {
+      "name": "north",
+      "columns": [
+        {"name": "event", "type": "text"},
+        {"name": "sku", "type": "text"},
+        {"name": "branch", "type": "text"},
+        {"name": "units", "type": "integer"},
+        {"name": "amount", "type": "decimal", "scale": 2}
+      ],
+      "files": [
+        {"path": "north", "glob": "*.csv", "columns": {"event": "Event", "sku": "SKU", "branch": "Branch", "units": "Units", "amount": "Amount"}}
+      ]
+    },
+    {
+      "name": "south",
+      "columns": [
+        {"name": "event", "type": "text"},
+        {"name": "sku", "type": "text"},
+        {"name": "branch", "type": "text"},
+        {"name": "units", "type": "integer"},
+        {"name": "amount", "type": "decimal", "scale": 2}
+      ],
+      "files": [
+        {"path": "south.csv", "columns": {"event": "Entry", "sku": "Product", "branch": "Side", "units": "Qty", "amount": "Total"}}
+      ]
+    }
+  ],
+  "steps": [
+    {"name": "all", "op": "append", "inputs": ["north", "south"]},
+    {"name": "latest", "op": "deduplicate", "input": "all", "keys": ["event"], "keep": "last"},
+    {"name": "positive", "op": "filter", "input": "latest", "where": [{"column": "units", "test": "gt", "value": "0"}]},
+    {"name": "known", "op": "join", "left": "positive", "right": "catalog", "join_kind": "inner",
+     "keys": [{"left": "sku", "right": "sku"}]},
+    {"name": "unknown", "op": "join", "left": "positive", "right": "catalog", "join_kind": "left_only",
+     "keys": [{"left": "sku", "right": "sku"}]},
+    {"name": "totals", "op": "group", "input": "known", "by": ["branch"],
+     "totals": [{"name": "shipments", "op": "count"}, {"name": "total", "op": "sum", "column": "amount"}]}
+  ],
+  "outputs": [
+    {"table": "totals", "file": "summary.xlsx"},
+    {"table": "unknown", "file": "unrecognized.csv"},
+    {"table": "totals", "folder": "branches", "split_by": ["branch"], "format": "csv"}
+  ]
+}

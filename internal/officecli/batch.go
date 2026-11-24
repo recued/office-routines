@@ -92,6 +92,13 @@ func (client *Client) Batch(ctx context.Context, file string, edits []Edit) erro
 }
 
 func (client *Client) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	if client.Path == "" {
+		path, err := Resolve()
+		if err != nil {
+			return nil, err
+		}
+		client.Path = path
+	}
 	client.Calls++
 	command := exec.CommandContext(ctx, client.Path, args...)
 	// These calls own a private working file and verify the persisted result.

@@ -22,24 +22,25 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [ ] Qualify OfficeCLI passthrough with existing JSON readers, batch stdin,
   paths containing spaces, native failures, and interruption on Windows,
   macOS, and Linux. Keep OfficeCLI as the owner of legacy command behavior.
-- [ ] Extend the versioned saved job format beyond comparison to compose
+- [x] Extend the versioned saved job format beyond comparison to compose
   multiple operations and outputs. Keep job commands in the `job` namespace.
 - [ ] Expose typed job tools over local MCP. Test side-by-side use with an
   existing OfficeCLI MCP installation.
 
 ## Multi-file data operations
 
-- [ ] Import CSV, saved XLSX worksheets or named tables, and folders of
+- [x] Import CSV, saved XLSX worksheets or named tables, and folders of
   similarly structured exports. Save column mappings that can be applied to
   new files and support explicit types for identifiers, dates, and amounts.
-- [ ] Compose append, keyed join, unmatched records, filter, deduplication,
-  grouped totals, and split outputs. Specify duplicate-key behavior and
-  preserve input provenance where the job needs it.
+- [x] Compose append, keyed join, unmatched records, filter, deduplication,
+  grouped totals, and split outputs with documented duplicate behavior.
+- [ ] Carry source provenance through the tables into jobs that need it.
 - [ ] Reuse imported data within each job and add a shared, byte-bounded RAM
   cache keyed by input version and projection. Provide a fresh read option.
-- [ ] Process large inputs in blocks. Add quota-bound temporary storage for
-  joins and grouping beyond the memory budget and clean it up when jobs end.
-  Test peak memory and working disk with simultaneous requests.
+- [x] Spill the pipeline's table data to a byte-capped temporary database
+  during import or transformation and remove it before publishing results.
+- [ ] Bound and measure query scratch, read/write buffers, and overall
+  working memory and disk during large and simultaneous jobs.
 
 ## Finished Office outputs
 

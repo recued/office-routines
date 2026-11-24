@@ -46,7 +46,12 @@ func (doc *document) decode(part string, value any) error {
 	return nil
 }
 
-type relationships map[string]string
+type relationship struct {
+	part string
+	kind string
+}
+
+type relationships map[string]relationship
 
 func (doc *document) relationships(part string) (relationships, error) {
 	var data struct {
@@ -54,6 +59,7 @@ func (doc *document) relationships(part string) (relationships, error) {
 			ID     string `xml:"Id,attr"`
 			Target string `xml:"Target,attr"`
 			Mode   string `xml:"TargetMode,attr"`
+			Kind   string `xml:"Type,attr"`
 		} `xml:"Relationship"`
 	}
 	folder := path.Dir(part)
@@ -74,18 +80,18 @@ func (doc *document) relationships(part string) (relationships, error) {
 			if _, duplicate := targets[item.ID]; duplicate {
 				return nil, fmt.Errorf("duplicate relationship %q in %s", item.ID, rels)
 			}
-			targets[item.ID] = target
+			targets[item.ID] = relationship{part: target, kind: item.Kind}
 		}
 	}
 	return targets, nil
 }
 
 func (rels relationships) target(id string) (string, error) {
-	part, ok := rels[id]
+	link, ok := rels[id]
 	if !ok {
 		return "", fmt.Errorf("missing internal target for relationship %q", id)
 	}
-	return part, nil
+	return link.part, nil
 }
 
 func attribute(element xml.StartElement, namespace, name string) string {

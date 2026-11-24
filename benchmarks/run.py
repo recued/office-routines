@@ -13,12 +13,13 @@ import subprocess
 import tempfile
 import time
 from collections import defaultdict
+from decimal import Decimal
 
-from artifacts import docx_content, docx_table, pptx_chart, xlsx_rows
+from artifacts import docx_content, docx_table, pptx_chart, xlsx_rows, xlsx_table_range
 
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "v2.json"
-TASKS = ("compare-exports", "generate-invoices", "refresh-report")
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "v3.json"
+TASKS = ("compare-exports", "combine-files", "generate-invoices", "refresh-report")
 CASES = ("initial", "repeat")
 BALANCE_HEADER = ["Order ID", "Ordered", "Shipped", "Outstanding", "Status"]
 INVOICE_HEADER = ["Description", "Quantity", "Unit price", "Line amount"]
@@ -29,6 +30,8 @@ LINE_CAPTION = "Invoice line items"
 WORD_CAPTION = "Outstanding by region"
 CHART_NAME = "outstanding_by_region"
 DECOY_TABLE = [["Owner notes"], ["Keep this reference table"]]
+SHIPMENT_HEADER = ["event", "sku", "branch", "units", "amount"]
+SUMMARY_HEADER = ["branch", "shipments", "total"]
 
 
 class OfficeCLI:
@@ -62,13 +65,17 @@ def edit(path, **props):
     return {"command": "set", "path": path, "props": props}
 
 
-def write_xlsx(cli, path, rows):
+def write_xlsx(cli, path, rows, table=None):
     cli.run("create", path)
-    cli.batch(path, [
+    steps = [
         edit(f"/Sheet1/{chr(ord('A') + column)}{number}", value=value)
         for number, row in enumerate(rows, 1)
         for column, value in enumerate(row)
-    ])
+    ]
+    if table is not None:
+        last = chr(ord("A") + len(rows[0]) - 1)
+        steps.append(add("/Sheet1", "table", name=table, range=f"A1:{last}{len(rows)}"))
+    cli.batch(path, steps)
 
 
 def write_csv(path, header, rows):
@@ -90,6 +97,26 @@ def prepare(cli, task, fixture, inputs):
         write_csv(shipments / "north.csv", ["Order ID", "Shipped"], fixture["north"])
         write_csv(shipments / "south.csv", ["quantity", "order_id"],
                   [(quantity, key) for key, quantity in fixture["south"]])
+    elif task == "combine-files":
+        catalog = inputs / "catalog.xlsx"
+        cli.run("create", catalog)
+        column, row = fixture["catalog_origin"]
+        adjacent = chr(ord(column) + 1)
+        cells = [edit("/Sheet1/A1", value="Current stock catalog")]
+        for index, values in enumerate([["SKU", "Product"], *fixture["catalog"]], row):
+            cells.extend(edit(f"/Sheet1/{col}{index}", value=value)
+                         for col, value in zip((column, adjacent), values))
+        cells.append(add("/Sheet1", "table", name="StockCatalog",
+                         range=f"{column}{row}:{adjacent}{row + len(fixture['catalog'])}"))
+        cli.batch(catalog, cells)
+        north = inputs / "north"
+        north.mkdir()
+        for fragment in ("a", "b"):
+            write_csv(north / (fragment + ".csv"), ["Event", "SKU", "Branch", "Units", "Amount"],
+                      fixture["north_" + fragment])
+        write_csv(inputs / "south.csv", ["Side", "Total", "Entry", "Product", "Qty"],
+                  [(branch, amount, event, sku, quantity)
+                   for event, sku, branch, quantity, amount in fixture["south"]])
     elif task == "generate-invoices":
         write_csv(inputs / "invoices.csv", ["Invoice ID", "Customer", "Issued"],
                   fixture["invoices"])
@@ -183,6 +210,47 @@ def compare_exports(cli, inputs, output):
     write_xlsx(cli, output / "outstanding.xlsx", rows)
 
 
+def combine_files(cli, inputs, output):
+    catalog = inputs / "catalog.xlsx"
+    region = xlsx_table_range(catalog, "StockCatalog")
+    anchor = region.split(":", 1)[0]
+    key_column = anchor.rstrip("0123456789")
+    cells = json.loads(cli.run("get", catalog, "/Sheet1/" + region, "--json"))["data"]["results"][0]["children"]
+    keys = {item["text"] for item in cells
+            if item["path"].split("/")[-1].rstrip("0123456789") == key_column
+            and item["path"].split("/")[-1] != anchor}
+    transactions = []
+    for source in sorted((inputs / "north").glob("*.csv")):
+        transactions.extend((row["Event"], row["SKU"], row["Branch"], row["Units"], row["Amount"])
+                            for row in csv_records(source))
+    transactions.extend((row["Entry"], row["Product"], row["Side"], row["Qty"], row["Total"])
+                        for row in csv_records(inputs / "south.csv"))
+    last = {row[0]: i for i, row in enumerate(transactions)}
+    totals = {}
+    unknown = []
+    for i, row in enumerate(transactions):
+        event, sku, branch, units, amount = row
+        if last[event] != i or int(units) <= 0:
+            continue
+        if sku not in keys:
+            unknown.append(row)
+            continue
+        count, value = totals.get(branch, (0, Decimal(0)))
+        totals[branch] = count + 1, value + Decimal(amount)
+    summary = [[key, count, format(value, ".2f")] for key, (count, value) in totals.items()]
+    numeric = [[branch, count, float(amount)] for branch, count, amount in summary]
+    write_xlsx(cli, output / "summary.xlsx", [SUMMARY_HEADER, *numeric], table="Result")
+    write_csv(output / "unrecognized.csv", SHIPMENT_HEADER, unknown)
+    directory = output / "branches"
+    directory.mkdir()
+    groups = []
+    for i, row in enumerate(sorted(summary), 1):
+        name = f"branch-{i}.csv"
+        write_csv(directory / name, SUMMARY_HEADER, [row])
+        groups.append({"key": [row[0]], "file": name, "rows": 1})
+    (directory / "groups.json").write_text(json.dumps({"keys": ["branch"], "files": groups}), encoding="utf-8")
+
+
 def money(cents):
     return f"{cents // 100}.{cents % 100:02d}"
 
@@ -231,6 +299,7 @@ def refresh_report(cli, inputs, output):
 
 REFERENCE = {
     "compare-exports": compare_exports,
+    "combine-files": combine_files,
     "generate-invoices": generate_invoices,
     "refresh-report": refresh_report,
 }
@@ -245,6 +314,24 @@ def check(task, fixture, inputs, output):
     if task == "compare-exports":
         equal("outstanding workbook", xlsx_rows(output / "outstanding.xlsx"),
               [BALANCE_HEADER, *fixture["expected"]])
+    elif task == "combine-files":
+        summary = fixture["expected_summary"]
+        workbook = output / "summary.xlsx"
+        expected = [[branch, count, Decimal(value)] for branch, count, value in summary]
+        equal("combined numeric summary", xlsx_rows(workbook), [SUMMARY_HEADER, *expected])
+        equal("saved Excel table", xlsx_table_range(workbook, "Result"), f"A1:C{len(summary) + 1}")
+        with (output / "unrecognized.csv").open(newline="", encoding="utf-8") as handle:
+            equal("unrecognized SKUs", list(csv.reader(handle)), [SHIPMENT_HEADER, *fixture["expected_unknown"]])
+        directory = output / "branches"
+        groups = json.loads((directory / "groups.json").read_text(encoding="utf-8"))
+        equal("split keys", groups["keys"], ["branch"])
+        equal("split group identities", [entry["key"] for entry in groups["files"]],
+              [[row[0]] for row in sorted(summary)])
+        for entry, row in zip(groups["files"], sorted(summary)):
+            equal("split artifact name", Path(entry["file"]).name, entry["file"])
+            equal("split row count", entry["rows"], 1)
+            with (directory / entry["file"]).open(newline="", encoding="utf-8") as handle:
+                equal("saved branch summary", list(csv.reader(handle)), [SUMMARY_HEADER, list(map(str, row))])
     elif task == "generate-invoices":
         names = sorted(path.name for path in output.glob("*.docx"))
         equal("invoice files", names, sorted(item["register"][0] + ".docx" for item in fixture["expected"]))
@@ -314,6 +401,8 @@ def timed_attempt(lane, task, case, round_number, command, inputs, output, fixtu
                 report = json.loads(result.stdout)
                 if "officecli_calls" in report:
                     attempt["officecli_calls"] = report["officecli_calls"]
+                if "pipeline" in report:
+                    attempt["pipeline"] = report["pipeline"]
         attempt["exit_passed"] = True
     except Exception as failure:
         attempt["error"] = str(failure)

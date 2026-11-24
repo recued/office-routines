@@ -52,14 +52,9 @@ func runJob(args []string) int {
 		flags.Usage()
 		return 2
 	}
-	path, err := officecli.Resolve()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "officerelay:", err)
-		return 1
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	receipt, err := jobs.Run(ctx, flags.Arg(0), *inputs, *output, &officecli.Client{Path: path})
+	receipt, err := jobs.Run(ctx, flags.Arg(0), *inputs, *output, &officecli.Client{})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "officerelay:", err)
 		return 1

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"officerelay/internal/officecli"
+	"officerelay/internal/pipeline"
 	"officerelay/internal/publish"
 )
 
@@ -19,9 +20,10 @@ type InputTable struct {
 }
 
 type Receipt struct {
-	Output         string `json:"output"`
-	Rows           int    `json:"rows"`
-	OfficeCLICalls int    `json:"officecli_calls"`
+	Output         string           `json:"output"`
+	Rows           int              `json:"rows"`
+	OfficeCLICalls int              `json:"officecli_calls"`
+	Pipeline       *pipeline.Result `json:"pipeline,omitempty"`
 }
 
 func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client *officecli.Client) (Receipt, error) {
@@ -52,6 +54,7 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 	}
 	callsBefore := client.Calls
 	var count int
+	var pipelineResult *pipeline.Result
 	switch header.Kind {
 	case "compare_shipments":
 		var spec Comparison
@@ -87,10 +90,24 @@ func Run(ctx context.Context, jobPath, inputDirectory, outputPath string, client
 		if err != nil {
 			return receipt, err
 		}
+	case "pipeline":
+		var spec pipeline.Spec
+		if err := decodeSpec(payload, &spec); err != nil {
+			return receipt, err
+		}
+		var result pipeline.Result
+		if err := writeBundle(ctx, outputPath, func(stage string) error {
+			var err error
+			result, err = pipeline.Run(ctx, spec, inputDirectory, stage)
+			return err
+		}); err != nil {
+			return receipt, err
+		}
+		count, pipelineResult = result.Rows, &result
 	default:
 		return receipt, fmt.Errorf("unsupported job kind %q", header.Kind)
 	}
-	return Receipt{Output: outputPath, Rows: count, OfficeCLICalls: client.Calls - callsBefore}, nil
+	return Receipt{Output: outputPath, Rows: count, OfficeCLICalls: client.Calls - callsBefore, Pipeline: pipelineResult}, nil
 }
 
 func decodeSpec(payload []byte, result any) error {

@@ -12,45 +12,118 @@ import (
 	"strings"
 
 	"github.com/xuri/excelize/v2"
+
+	"officerelay/internal/ooxml"
 )
+
+type Selection struct {
+	Path  string
+	Sheet string
+	Table string
+}
+
+type Format struct {
+	Workbook bool
+	Date1904 bool
+}
 
 // Rows visits the physical rows of a CSV or an XLSX worksheet in order.
 // A workbook read returns its saved cell values.
 func Rows(ctx context.Context, path, sheet string, visit func(int, []string) error) error {
-	switch strings.ToLower(filepath.Ext(path)) {
+	return selectedRows(ctx, Selection{Path: path, Sheet: sheet}, func(row int, values []string, _ Format) error {
+		return visit(row, values)
+	})
+}
+
+func selectedRows(ctx context.Context, selection Selection, visit func(int, []string, Format) error) error {
+	switch strings.ToLower(filepath.Ext(selection.Path)) {
 	case ".csv":
-		file, err := os.Open(path)
+		if selection.Sheet != "" || selection.Table != "" {
+			return fmt.Errorf("CSV input does not have a worksheet or table")
+		}
+		file, err := os.Open(selection.Path)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
-		return walk(ctx, csv.NewReader(file).Read, visit)
+		return walk(ctx, csv.NewReader(file).Read, func(row int, values []string) error {
+			return visit(row, values, Format{})
+		})
 	case ".xlsx":
-		if sheet == "" {
-			return fmt.Errorf("a worksheet name is required for %s", path)
-		}
-		book, err := excelize.OpenFile(path, excelize.Options{RawCellValue: true})
-		if err != nil {
-			return err
-		}
-		defer book.Close()
-		rows, err := book.Rows(sheet)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		return walk(ctx, func() ([]string, error) {
-			if rows.Next() {
-				return rows.Columns()
-			}
-			if err := rows.Error(); err != nil {
-				return nil, err
-			}
-			return nil, io.EOF
-		}, visit)
+		return workbookRows(ctx, selection, visit)
 	default:
-		return fmt.Errorf("unsupported input file type for %s", path)
+		return fmt.Errorf("unsupported input file type for %s", selection.Path)
 	}
+}
+
+func workbookRows(ctx context.Context, selection Selection, visit func(int, []string, Format) error) error {
+	sheet := selection.Sheet
+	firstRow, lastRow, firstColumn, lastColumn := 1, 0, 0, 0
+	if selection.Table != "" {
+		table, err := ooxml.FindExcelTable(selection.Path, sheet, selection.Table)
+		if err != nil {
+			return err
+		}
+		sheet = table.Sheet
+		cells := strings.Split(table.Range, ":")
+		if len(cells) != 2 {
+			return fmt.Errorf("invalid range %q for table %s", table.Range, selection.Table)
+		}
+		firstColumn, firstRow, err = excelize.CellNameToCoordinates(cells[0])
+		if err != nil {
+			return err
+		}
+		lastColumn, lastRow, err = excelize.CellNameToCoordinates(cells[1])
+		if err != nil {
+			return err
+		}
+		lastRow -= table.Totals
+		if lastRow < firstRow || lastColumn < firstColumn {
+			return fmt.Errorf("invalid bounds for table %s", selection.Table)
+		}
+	}
+	if sheet == "" {
+		return fmt.Errorf("a worksheet or table name is required for %s", selection.Path)
+	}
+	book, err := excelize.OpenFile(selection.Path, excelize.Options{RawCellValue: true})
+	if err != nil {
+		return err
+	}
+	defer book.Close()
+	properties, err := book.GetWorkbookProps()
+	if err != nil {
+		return err
+	}
+	format := Format{Workbook: true, Date1904: properties.Date1904 != nil && *properties.Date1904}
+	rows, err := book.Rows(sheet)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	number := 0
+	return walk(ctx, func() ([]string, error) {
+		if lastRow > 0 && number >= lastRow {
+			return nil, io.EOF
+		}
+		if rows.Next() {
+			number++
+			return rows.Columns()
+		}
+		if err := rows.Error(); err != nil {
+			return nil, err
+		}
+		return nil, io.EOF
+	}, func(row int, values []string) error {
+		if row < firstRow {
+			return nil
+		}
+		if firstColumn > 0 {
+			from := min(firstColumn-1, len(values))
+			to := min(lastColumn, len(values))
+			values = values[from:to]
+		}
+		return visit(row-firstRow+1, values, format)
+	})
 }
 
 func walk(ctx context.Context, next func() ([]string, error), visit func(int, []string) error) error {
@@ -73,13 +146,19 @@ func walk(ctx context.Context, next func() ([]string, error), visit func(int, []
 
 // Project resolves headers once and visits data rows with the requested columns.
 func Project(ctx context.Context, path, sheet string, columns []string, visit func(int, []string) error) error {
+	return ProjectSelection(ctx, Selection{Path: path, Sheet: sheet}, columns, func(row int, values []string, _ Format) error {
+		return visit(row, values)
+	})
+}
+
+func ProjectSelection(ctx context.Context, selection Selection, columns []string, visit func(int, []string, Format) error) error {
 	for _, column := range columns {
 		if column == "" {
-			return fmt.Errorf("%s: each projected column needs a header", path)
+			return fmt.Errorf("%s: each projected column needs a header", selection.Path)
 		}
 	}
 	var indexes []int
-	err := Rows(ctx, path, sheet, func(number int, row []string) error {
+	err := selectedRows(ctx, selection, func(number int, row []string, format Format) error {
 		if number == 1 {
 			if len(row) > 0 {
 				row[0] = strings.TrimPrefix(row[0], "\ufeff")
@@ -102,13 +181,13 @@ func Project(ctx context.Context, path, sheet string, columns []string, visit fu
 				values[i] = row[index]
 			}
 		}
-		return visit(number, values)
+		return visit(number, values, format)
 	})
 	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", selection.Path, err)
 	}
 	if indexes == nil {
-		return fmt.Errorf("%s: missing header row", path)
+		return fmt.Errorf("%s: missing header row", selection.Path)
 	}
 	return nil
 }

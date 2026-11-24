@@ -1,13 +1,14 @@
 # OfficeRelay and OfficeCLI workflow benchmarks
 
-The benchmark checks saved artifacts from three jobs using a first batch and
-a changed second batch. The [versioned fixtures](fixtures/v2.json) describe
+The benchmark checks saved artifacts from four jobs using a first batch and
+a changed second batch. The [versioned fixtures](fixtures/v3.json) describe
 the source rows and expected outputs. Independent checks read the saved
 Office packages after the process exits.
 
 | Task | Inputs | Saved outputs and checks |
 | --- | --- | --- |
 | Compare exports | An XLSX order master and a folder with two CSV layouts | An XLSX workbook with exact order balances and statuses, including partial, missing, excess, and unknown shipments. The checker verifies that text keys keep their leading zeros. |
+| Combine files | A named XLSX catalog table and a folder and file with different CSV layouts | One typed Excel summary, a CSV of unknown SKUs, and separate branch totals. The repeat inputs move the catalog table and replace a duplicate transaction. |
 | Generate invoices | A Word template, an invoice CSV, and a line-item CSV | One named DOCX per invoice and an XLSX register. Check scalar fields, the number and content of item rows, exact cent totals, and the template's payment terms and paragraph styles. The repeat template moves the line table and reorders its columns. |
 | Refresh an existing report | A CSV export and an existing Word report and PowerPoint deck | Update a named Word value and table and the referenced PowerPoint chart. Check both outputs, notes, styles, chart labels, and the other table and chart in the repeat template. |
 
@@ -36,9 +37,9 @@ python3 benchmarks/run.py --task compare-exports --candidate ./benchmarks/relay.
 python3 benchmarks/run.py --candidate /path/to/relay-bench-adapter --rounds 3
 ```
 
-The checked-in adapter runs all three jobs. Set `OFFICERELAY_BINARY` to
-select a different candidate binary. Use fixture v2 for the current checks.
-The initial commit contains the v1 harness for earlier comparisons.
+The checked-in adapter runs all four jobs. Set `OFFICERELAY_BINARY` to
+select a different candidate binary. Use fixture v3 for the current checks.
+The preceding commits contain the v1 and v2 harnesses for earlier comparisons.
 
 The adapter receives `--task TASK --inputs DIRECTORY --output DIRECTORY`.
 It must run the corresponding OfficeRelay job and write the named results to

@@ -2,8 +2,9 @@
 
 OfficeRelay is an independent, MIT-licensed Go companion for repeatable jobs
 that combine several data sources and produce editable Office files. It uses
-an installed OfficeCLI for saved-file operations. A planned Office.js adapter
-will let the same table operations use an open Excel workbook.
+an installed OfficeCLI for compatible commands and template edits. A planned
+Office.js adapter will let the same table operations use an open Excel
+workbook.
 
 ## Build and use the wrapper
 
@@ -17,9 +18,9 @@ go build -o bin/officerelay ./cmd/officerelay
 
 OfficeRelay passes ordinary OfficeCLI commands through to the installed
 `officecli`. Set `OFFICERELAY_OFFICECLI` to use a specific executable. The
-wrapper installs alongside OfficeCLI and depends on the separately installed
-binary. This repository's MIT license covers OfficeRelay's own code and
-fixtures.
+wrapper installs alongside OfficeCLI. Local data pipelines can read and
+write their results directly. This repository's MIT license covers
+OfficeRelay's own code and fixtures.
 
 ## Run a saved job
 
@@ -29,12 +30,16 @@ are supported.
 
 ```sh
 ./bin/officerelay job run --inputs ./week-2 --output ./outstanding.xlsx benchmarks/jobs/compare-exports.json
+./bin/officerelay job run --inputs ./inventory --output ./combined-results benchmarks/jobs/combine-files.json
 ./bin/officerelay job run --inputs ./billing --output ./invoices benchmarks/jobs/generate-invoices.json
 ./bin/officerelay job run --inputs ./month-end --output ./updated-report benchmarks/jobs/refresh-report.json
 ```
 
 - [Compare exports](benchmarks/jobs/compare-exports.json) joins an order
   master with multiple shipment files and writes an editable XLSX.
+- [Combine files](docs/pipelines.md) composes typed table operations over
+  saved XLSX sources and folders of CSVs. It can save several checked
+  workbooks and split files from the same loaded tables.
 - [Generate invoices](benchmarks/jobs/generate-invoices.json) fills the
   `{{invoice_id}}`, `{{customer}}`, `{{date}}`, and `{{total}}` fields
   in a Word template. It adds line items to a captioned table with a header
@@ -48,8 +53,9 @@ are supported.
 
 Relative input paths use the job file's directory or the supplied input
 directory. XLSX input reads saved worksheet values. Comparison publishes a
-single checked file. Invoice and report jobs publish a new directory after
-checking the complete set. Create the destination's parent directory first.
+single checked file. Pipelines, invoice jobs, and report jobs publish a new
+directory after checking the complete set. Create the destination's parent
+directory first.
 
 ## Implementation and measurements
 

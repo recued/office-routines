@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=["compare-exports", "generate-invoices", "refresh-report"],
+    parser.add_argument("--task", choices=["compare-exports", "combine-files", "generate-invoices", "refresh-report"],
                         required=True)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
