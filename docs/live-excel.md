@@ -101,8 +101,12 @@ an Excel catalog, the CSV files, and a report with rows and notes to preserve.
 
 ```sh
 python3 -m pip install -r benchmarks/requirements.txt
-python3 benchmarks/native_excel.py prepare .benchmarks/native-excel-v3
+python3 benchmarks/native_excel.py prepare .benchmarks/native-excel-v3 --large-catalog
 ```
+
+The large-catalog fixture places the repeat shipment SKUs at the end of a
+4,100-row catalog. Their positions exercise multiple Excel range reads while
+the expected summaries and report cells stay the same.
 
 1. Open `initial/catalog-open.xlsx` and `initial/report.xlsx` from that
    directory. Connect them as `catalog` and `report`.
@@ -116,18 +120,26 @@ python3 benchmarks/native_excel.py prepare .benchmarks/native-excel-v3
      --out .benchmarks/native-initial
    ```
 
-3. Save the report. Run `python3 benchmarks/native_excel.py verify-report
-   .benchmarks/native-excel-v3 --case initial` to check the saved workbook.
+3. Save the report in Excel and verify the saved workbook against the live
+   run's receipt.
+
+   ```sh
+   python3 benchmarks/native_excel.py verify-report .benchmarks/native-excel-v3 \
+     --case initial --receipt .benchmarks/native-initial/receipt.json
+   ```
+
 4. Close the initial workbooks and pair the repeat workbooks using the same
    aliases. In the opened repeat catalog, change the SKU at the address
    printed during preparation to `X-00` and keep it unsaved. Repeat the run
-   and saved report check with `--case repeat` and a new results directory.
+   and saved report check with `--case repeat` and the new results directory.
 
 The runner checks the saved exports against the same expected values on
 both routes. It checks the live report with a separate snapshot and records
 wall time, backend calls, and sampled RSS. The open catalog's saved hash
 must stay unchanged during the run. `verify-report` reads the saved Excel
-package independently of the adapter.
+package independently of the adapter. With `--receipt`, it creates
+`saved-report.json` beside the live receipt. The file records the hashes of
+the live receipt, the report before the run, and the verified saved workbook.
 
 The Go and TypeScript tests cover simulated Office responses and the live
 transport. The desktop fixture still needs native Excel qualification.
