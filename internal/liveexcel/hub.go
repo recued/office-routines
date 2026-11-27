@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,7 +18,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/data"
+	"officeroutines/internal/ooxml"
+	"officeroutines/internal/recipes"
 )
 
 const (
@@ -23,21 +28,39 @@ const (
 	operationTimeout = 90 * time.Second
 )
 
-var workbookAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
+var (
+	workbookAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
+	errPairing    = errors.New("Enter the companion's current pairing code to enroll Excel.")
+)
 
 type hub struct {
-	ctx    context.Context
-	origin string
-	pair   string
-	active chan struct{}
-	mu     sync.Mutex
-	peers  map[string]*peer
+	ctx         context.Context
+	origin      string
+	instance    string
+	pair        string
+	pairExpires time.Time
+	enrollment  *workbookEnrollment
+	active      chan struct{}
+	recipeSlot  chan struct{}
+	library     recipes.Library
+	picker      string
+	workbookJob func(context.Context, string, json.RawMessage) (any, error)
+	documentJob func(context.Context, ooxml.App, string, json.RawMessage) (any, error)
+	openDesktop func(context.Context) error
+	mu          sync.Mutex
+	peers       map[string]*peer
+	aliases     map[string]*peer
 }
+
+const pairingCodeLifetime = 10 * time.Minute
 
 type peer struct {
 	conn     *websocket.Conn
 	binding  string
+	app      ooxml.App
+	alias    string // guarded by hub.mu
 	revision atomic.Uint64
+	revoked  atomic.Bool
 	ready    chan struct{}
 	closed   chan struct{}
 	mu       sync.Mutex
@@ -50,8 +73,10 @@ type exchange struct {
 	done   chan struct{}
 }
 
-func newHub(ctx context.Context, origin, pair string) *hub {
-	return &hub{ctx: ctx, origin: origin, pair: pair, active: make(chan struct{}, 1), peers: make(map[string]*peer)}
+func newHub(ctx context.Context, origin, pair string, enrollment *workbookEnrollment, library recipes.Library, picker string) *hub {
+	return &hub{ctx: ctx, origin: origin, instance: rand.Text(), pair: pair, pairExpires: time.Now().Add(pairingCodeLifetime), enrollment: enrollment,
+		active: make(chan struct{}, 1), recipeSlot: make(chan struct{}, 1), library: library,
+		peers: make(map[string]*peer), aliases: make(map[string]*peer), picker: picker}
 }
 
 func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
@@ -64,35 +89,59 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(4096)
+	conn.SetReadLimit(64 << 10)
 	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
 	defer cancel()
 	var request hello
 	if err := wsjson.Read(ctx, conn, &request); err != nil {
 		return
 	}
-	if request.Version != protocolVersion || !workbookAlias.MatchString(request.Workbook) ||
-		subtle.ConstantTimeCompare([]byte(request.PairCode), []byte(h.pair)) != 1 {
-		_ = wsjson.Write(ctx, conn, frame{Type: "error", Message: "Check the pairing code, workbook alias, and add-in version."})
-		return
-	}
-	p := &peer{conn: conn, binding: rand.Text(), ready: make(chan struct{}), closed: make(chan struct{})}
 	h.mu.Lock()
-	if h.peers[request.Workbook] != nil || len(h.peers) >= maxWorkbooks {
+	identity, err := h.authenticatePane(request)
+	if err != nil {
 		h.mu.Unlock()
-		_ = wsjson.Write(ctx, conn, frame{Type: "error", Message: "The workbook alias is in use or the companion has reached its workbook limit."})
+		reply := frame{Type: "error", Message: err.Error()}
+		if errors.Is(err, errPairing) {
+			reply.Code = "pairing_required"
+		}
+		_ = wsjson.Write(ctx, conn, reply)
 		return
 	}
-	h.peers[request.Workbook] = p
+	p := &peer{conn: conn, binding: rand.Text(), alias: identity.alias, app: identity.app, ready: make(chan struct{}), closed: make(chan struct{})}
+	if h.peers[identity.workbook] != nil {
+		h.mu.Unlock()
+		_ = wsjson.Write(ctx, conn, frame{Type: "error", Code: "workbook_connected", Message: "This workbook already has a connection."})
+		return
+	}
+	if h.aliases[identity.alias] != nil || len(h.peers) >= maxWorkbooks {
+		h.mu.Unlock()
+		_ = wsjson.Write(ctx, conn, frame{Type: "error", Message: "The alias is already connected, or the companion has reached its workbook limit."})
+		return
+	}
+	h.peers[identity.workbook] = p
+	if identity.alias != "" {
+		h.aliases[identity.alias] = p
+	}
+	if identity.enrollment != "" {
+		h.pair = ""
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
-		delete(h.peers, request.Workbook)
+		if h.peers[identity.workbook] == p {
+			delete(h.peers, identity.workbook)
+		}
+		if h.aliases[p.alias] == p {
+			delete(h.aliases, p.alias)
+		}
 		close(p.closed)
 		h.mu.Unlock()
 	}()
 	conn.SetReadLimit(maxFrameBytes)
-	if err := wsjson.Write(ctx, conn, frame{Type: "ready", Binding: p.binding}); err != nil {
+	jobsAvailable := p.app == ooxml.Excel && h.workbookJob != nil || p.app != ooxml.Excel && h.documentJob != nil
+	if err := wsjson.Write(ctx, conn, frame{Type: "ready", Workbook: identity.workbook, Alias: identity.alias,
+		Binding: p.binding, Enrollment: identity.enrollment, Picker: h.picker != "",
+		DesktopApp: jobsAvailable && h.openDesktop != nil, WorkbookJobs: jobsAvailable}); err != nil {
 		return
 	}
 	close(p.ready)
@@ -103,11 +152,39 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 		if err := wsjson.Read(h.ctx, conn, &message); err != nil {
 			return
 		}
-		if message.Type == "invalidate" {
+		if p.revoked.Load() {
+			return
+		}
+		switch message.Type {
+		case "invalidate":
 			if message.Revision <= p.revision.Load() || message.ID != "" {
 				return
 			}
 			p.revision.Store(message.Revision)
+			continue
+		case "alias":
+			if message.ID != "" {
+				return
+			}
+			reply := h.updateAlias(p, identity, message.Alias)
+			replyCtx, finish := context.WithTimeout(h.ctx, 5*time.Second)
+			err := wsjson.Write(replyCtx, conn, reply)
+			finish()
+			if err != nil {
+				return
+			}
+			continue
+		case "recipe":
+			if message.ID == "" || message.Recipe == nil {
+				return
+			}
+			h.handleRecipe(p, identity.workbook, message.ID, *message.Recipe)
+			continue
+		case "workbook-job":
+			if message.ID == "" || len(message.Job) == 0 {
+				return
+			}
+			h.handleWorkbookJob(p, identity.workbook, message.ID, message.Job)
 			continue
 		}
 		p.mu.Lock()
@@ -124,6 +201,91 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+type paneIdentity struct {
+	workbook      string
+	alias         string
+	enrollment    string
+	requiresAlias bool
+	app           ooxml.App
+}
+
+func (h *hub) authenticatePane(request hello) (paneIdentity, error) {
+	if request.Version != protocolVersion {
+		return paneIdentity{}, fmt.Errorf("Update the OfficeRoutines add-in to connect to this companion.")
+	}
+	useCode := request.Enrollment == ""
+	if useCode {
+		if h.pair == "" || !time.Now().Before(h.pairExpires) ||
+			subtle.ConstantTimeCompare([]byte(request.PairCode), []byte(h.pair)) != 1 {
+			return paneIdentity{}, errPairing
+		}
+	} else if request.PairCode != "" ||
+		subtle.ConstantTimeCompare([]byte(request.Enrollment), []byte(h.enrollment.token)) != 1 {
+		return paneIdentity{}, errPairing
+	}
+	app := request.App
+	if app == "" {
+		app = ooxml.Excel
+	}
+	if app.Extension() == "" {
+		return paneIdentity{}, fmt.Errorf("choose a supported Office app")
+	}
+	identity := paneIdentity{workbook: documentPath(request.Document), app: app}
+	if app != ooxml.Excel && identity.workbook != "" && !strings.EqualFold(filepath.Ext(identity.workbook), app.Extension()) {
+		return paneIdentity{}, fmt.Errorf("%s panes require %s documents", app, app.Extension())
+	}
+	identity.requiresAlias = request.Document != "" && identity.workbook == ""
+	alias, err := h.resolveAlias(identity, request.Workbook)
+	if err != nil {
+		return paneIdentity{}, err
+	}
+	identity.alias = alias
+	if identity.workbook == "" {
+		identity.workbook = "session:" + rand.Text()
+	}
+	if useCode {
+		identity.enrollment = h.enrollment.token
+	}
+	return identity, nil
+}
+
+func (h *hub) resolveAlias(identity paneIdentity, alias string) (string, error) {
+	if alias == "" {
+		if identity.requiresAlias {
+			return "", fmt.Errorf("Excel did not provide a local file path. Enter an alias for this workbook.")
+		}
+		return h.enrollment.byPath[identity.workbook], nil
+	}
+	if !workbookAlias.MatchString(alias) {
+		return "", fmt.Errorf("Choose a valid workbook alias or leave it blank.")
+	}
+	if path := h.enrollment.aliases[alias]; path != "" && path != identity.workbook {
+		return "", fmt.Errorf("That alias belongs to a different workbook path.")
+	}
+	return alias, nil
+}
+
+func (h *hub) updateAlias(p *peer, identity paneIdentity, requested string) frame {
+	alias, err := h.resolveAlias(identity, requested)
+	if err != nil {
+		return frame{Type: "alias", Message: err.Error()}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p.revoked.Load() {
+		return frame{Type: "alias", Message: "Excel enrollment was revoked."}
+	}
+	if owner := h.aliases[alias]; owner != nil && owner != p {
+		return frame{Type: "alias", Message: "That alias is in use by another workbook."}
+	}
+	delete(h.aliases, p.alias)
+	p.alias = alias
+	if alias != "" {
+		h.aliases[alias] = p
+	}
+	return frame{Type: "alias", Alias: alias}
 }
 
 func (p *peer) keepAlive(ctx context.Context) {
@@ -148,17 +310,62 @@ func (p *peer) keepAlive(ctx context.Context) {
 }
 
 func (h *hub) lookup(workbook string) (*peer, error) {
+	path := documentPath(workbook)
 	h.mu.Lock()
 	p := h.peers[workbook]
+	if p == nil {
+		p = h.aliases[workbook]
+	}
+	if p == nil {
+		p = h.peers[h.enrollment.aliases[workbook]]
+	}
+	if p == nil && path != "" {
+		p = h.peers[path]
+	}
 	h.mu.Unlock()
-	if p != nil {
+	if p != nil && !p.revoked.Load() {
 		select {
 		case <-p.ready:
 			return p, nil
 		default:
 		}
 	}
-	return nil, fmt.Errorf("live workbook %q is disconnected; connect its Excel pane", workbook)
+	return nil, fmt.Errorf("live document %q is disconnected; connect its OfficeRoutines pane", workbook)
+}
+
+func (h *hub) pairingCode() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pair == "" || !time.Now().Before(h.pairExpires) {
+		h.pair = rand.Text()
+		h.pairExpires = time.Now().Add(pairingCodeLifetime)
+	}
+	return h.pair
+}
+
+func (h *hub) forgetEnrollment() (string, error) {
+	h.mu.Lock()
+	token := newEnrollmentToken()
+	if err := writeEnrollment(h.enrollment.path, token, true); err != nil {
+		h.mu.Unlock()
+		return "", fmt.Errorf("rotate Excel enrollment: %w", err)
+	}
+	h.enrollment.token = token
+	h.pair = rand.Text()
+	h.pairExpires = time.Now().Add(pairingCodeLifetime)
+	code := h.pair
+	peers := make([]*peer, 0, len(h.peers))
+	for _, pane := range h.peers {
+		pane.revoked.Store(true)
+		peers = append(peers, pane)
+	}
+	clear(h.peers)
+	clear(h.aliases)
+	h.mu.Unlock()
+	for _, pane := range peers {
+		_ = pane.conn.CloseNow()
+	}
+	return code, nil
 }
 
 func (p *peer) version() data.LiveVersion {
@@ -168,6 +375,7 @@ func (p *peer) version() data.LiveVersion {
 // run holds a single host-wide operation slot until the pane replies. A
 // cancelled downstream reader stops receiving frames while Excel finishes.
 func (h *hub) run(ctx context.Context, workbook string, request command, batch func(frame) error) (frame, error) {
+	write := request.Patch != nil && !request.Patch.Preview || request.Text != nil && !request.Text.Preview
 	select {
 	case h.active <- struct{}{}:
 		defer func() { <-h.active }()
@@ -182,6 +390,13 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 	p, err := h.lookup(workbook)
 	if err != nil {
 		return frame{}, err
+	}
+	app := ooxml.Excel
+	if request.Text != nil {
+		app = request.Text.App
+	}
+	if p.app != app {
+		return frame{}, fmt.Errorf("connect a %s document for this operation", app)
 	}
 	if request.Patch != nil && request.Patch.Version != p.version() {
 		return frame{}, fmt.Errorf("live workbook %q changed or reconnected during the job; start a fresh job", workbook)
@@ -201,7 +416,7 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 		p.mu.Unlock()
 	}()
 	if err := wsjson.Write(deadline, p.conn, request); err != nil {
-		return frame{}, lostReply(workbook, request.Patch != nil, err)
+		return frame{}, lostReply(workbook, write, err)
 	}
 	var streamErr error
 	var snapshotRevision *uint64
@@ -210,9 +425,9 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 		case message := <-pending.frames:
 			switch message.Type {
 			case "batch":
-				if request.Patch != nil || message.Batch == nil {
+				if request.Type != "snapshot" || message.Batch == nil || batch == nil {
 					_ = p.conn.CloseNow()
-					return frame{}, lostReply(workbook, request.Patch != nil, errors.New("unexpected Excel response"))
+					return frame{}, lostReply(workbook, write, errors.New("unexpected Excel response"))
 				}
 				if streamErr == nil {
 					if snapshotRevision == nil {
@@ -233,27 +448,47 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 				}
 				return frame{}, fmt.Errorf("live workbook %q: %s", workbook, message.Message)
 			case "done":
-				if request.Patch == nil && (snapshotRevision == nil || *snapshotRevision != message.Revision || p.revision.Load() > message.Revision) {
+				if request.Type == "snapshot" && (snapshotRevision == nil || *snapshotRevision != message.Revision || p.revision.Load() > message.Revision) {
 					return frame{}, fmt.Errorf("live workbook %q changed during snapshot; rerun the job", workbook)
 				}
 				message.Binding = p.binding
 				return message, streamErr
 			default:
 				_ = p.conn.CloseNow()
-				return frame{}, lostReply(workbook, request.Patch != nil, errors.New("unexpected Excel response"))
+				return frame{}, lostReply(workbook, write, errors.New("unexpected Excel response"))
 			}
 		case <-p.closed:
-			return frame{}, lostReply(workbook, request.Patch != nil, errors.New("Excel pane disconnected"))
+			return frame{}, lostReply(workbook, write, errors.New("Excel pane disconnected"))
 		case <-deadline.Done():
 			_ = p.conn.CloseNow()
-			return frame{}, lostReply(workbook, request.Patch != nil, deadline.Err())
+			return frame{}, lostReply(workbook, write, deadline.Err())
 		}
 	}
 }
 
 func lostReply(workbook string, write bool, err error) error {
 	if write {
-		return fmt.Errorf("live workbook %q write outcome could not be verified; inspect the table before retrying: %w", workbook, err)
+		return &unverifiedWrite{workbook: workbook, cause: err}
 	}
 	return fmt.Errorf("live workbook %q snapshot ended: %w", workbook, err)
+}
+
+type unverifiedWrite struct {
+	workbook string
+	cause    error
+}
+
+func (err *unverifiedWrite) Error() string {
+	if err.workbook == "" {
+		return err.cause.Error()
+	}
+	return fmt.Sprintf("live workbook %q write outcome could not be verified; inspect the table before retrying: %v", err.workbook, err.cause)
+}
+
+func (err *unverifiedWrite) Unwrap() error { return err.cause }
+
+// WriteUnconfirmed reports whether Office may have accepted a write without a verified reply.
+func WriteUnconfirmed(err error) bool {
+	var write *unverifiedWrite
+	return errors.As(err, &write)
 }

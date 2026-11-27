@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"officerelay/internal/ooxml"
-	"officerelay/internal/staging"
+	"officeroutines/internal/ooxml"
+	"officeroutines/internal/staging"
 )
 
 type Selection struct {

@@ -1,14 +1,21 @@
 package data
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+
+	"officeroutines/internal/filescope"
 )
 
 // CopySaved creates a private working copy and verifies the input version.
-func CopySaved(input, output string) error {
+func CopySaved(ctx context.Context, input, output string) error {
+	input, err := filescope.Source(ctx, input)
+	if err != nil {
+		return err
+	}
 	source, info, err := openSource(input)
 	if err != nil {
 		return err

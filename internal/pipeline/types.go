@@ -9,7 +9,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/data"
 )
 
 type Spec struct {
@@ -57,11 +57,13 @@ type Output struct {
 }
 
 type WorkbookTarget struct {
-	Path    string            `json:"path"`
-	Sheet   string            `json:"sheet,omitempty"`
-	Table   string            `json:"table"`
-	Keys    []string          `json:"keys"`
-	Columns map[string]string `json:"columns,omitempty"`
+	Path         string            `json:"path"`
+	Sheet        string            `json:"sheet,omitempty"`
+	Table        string            `json:"table"`
+	Keys         []string          `json:"keys"`
+	Columns      map[string]string `json:"columns,omitempty"`
+	ImageColumns []string          `json:"image_columns,omitempty"`
+	Fill         bool              `json:"fill,omitempty"`
 }
 
 type LiveTarget struct {
@@ -141,11 +143,11 @@ func (col Column) parse(value string, format data.Format) (any, error) {
 	value = strings.TrimSpace(value)
 	switch col.Type {
 	case "integer":
-		if parsed, err := scaledInteger(value, 0); err == nil {
+		if parsed, err := data.ScaledInteger(value, 0); err == nil {
 			return parsed, nil
 		}
 	case "decimal":
-		if parsed, err := scaledInteger(value, col.Scale); err == nil {
+		if parsed, err := data.ScaledInteger(value, col.Scale); err == nil {
 			return parsed, nil
 		}
 	case "boolean":
@@ -160,7 +162,7 @@ func (col Column) parse(value string, format data.Format) (any, error) {
 			return day.Format(time.DateOnly), nil
 		}
 		if format.Workbook {
-			serial, err := scaledInteger(value, 0)
+			serial, err := data.ScaledInteger(value, 0)
 			if err == nil && serial >= 0 && serial <= 2_958_465 && (format.Date1904 || serial != 60) {
 				if day, err := excelize.ExcelDateToTime(float64(serial), format.Date1904); err == nil &&
 					day.Year() <= 9999 {
@@ -170,51 +172,6 @@ func (col Column) parse(value string, format data.Format) (any, error) {
 		}
 	}
 	return nil, fmt.Errorf("value for %q is outside its declared %s type", col.Name, col.Type)
-}
-
-func scaledInteger(text string, scale int) (int64, error) {
-	sign := ""
-	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
-		sign, text = text[:1], text[1:]
-	}
-	exponent := int64(0)
-	if i := strings.IndexAny(text, "eE"); i >= 0 {
-		var err error
-		exponent, err = strconv.ParseInt(text[i+1:], 10, 32)
-		if err != nil {
-			return 0, fmt.Errorf("invalid decimal exponent")
-		}
-		text = text[:i]
-	}
-	whole, fractional, _ := strings.Cut(text, ".")
-	if len(whole)+len(fractional) == 0 {
-		return 0, fmt.Errorf("decimal needs digits")
-	}
-	for _, digits := range []string{whole, fractional} {
-		for _, char := range digits {
-			if char < '0' || char > '9' {
-				return 0, fmt.Errorf("invalid decimal digit")
-			}
-		}
-	}
-	digits := strings.TrimLeft(whole+fractional, "0")
-	if digits == "" {
-		return 0, nil
-	}
-	shift := exponent + int64(scale) - int64(len(fractional))
-	if shift < 0 {
-		cut := int64(len(digits)) + shift
-		if cut <= 0 || strings.Trim(digits[cut:], "0") != "" {
-			return 0, fmt.Errorf("decimal has more than %d places", scale)
-		}
-		digits = digits[:cut]
-	} else {
-		if int64(len(digits))+shift > 19 {
-			return 0, fmt.Errorf("decimal exceeds the exact 64-bit range")
-		}
-		digits += strings.Repeat("0", int(shift))
-	}
-	return strconv.ParseInt(sign+digits, 10, 64)
 }
 
 func (col Column) text(value any) string {
@@ -229,25 +186,8 @@ func (col Column) text(value any) string {
 	case "boolean":
 		return strconv.FormatBool(number != 0)
 	case "decimal":
-		return decimalText(number, col.Scale)
+		return data.DecimalText(number, col.Scale)
 	default:
 		return strconv.FormatInt(number, 10)
 	}
-}
-
-func decimalText(number int64, scale int) string {
-	result := strconv.FormatInt(number, 10)
-	if scale == 0 {
-		return result
-	}
-	digits, negative := strings.CutPrefix(result, "-")
-	if len(digits) <= scale {
-		digits = strings.Repeat("0", scale-len(digits)+1) + digits
-	}
-	point := len(digits) - scale
-	result = digits[:point] + "." + digits[point:]
-	if negative {
-		result = "-" + result
-	}
-	return result
 }

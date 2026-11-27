@@ -1,8 +1,8 @@
-# OfficeRelay implementation tasks
+# OfficeRoutines implementation tasks
 
-OfficeRelay should let someone combine data from CSV files, Excel workbooks,
+OfficeRoutines should let someone combine data from CSV files, Excel workbooks,
 and live Excel tables, then use the result in a workbook, document, or report.
-Existing OfficeCLI users can install OfficeRelay alongside their current
+Existing OfficeCLI users can install OfficeRoutines alongside their current
 binary and choose a saved job for work they currently script or repeat by hand.
 
 ## Bootstrap completed
@@ -13,8 +13,8 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [x] Implement a saved shipment comparison with CSV/XLSX reads, multiple
   mapped sources, per-job input reuse, and a checked XLSX result.
 - [x] Build three saved-file benchmark tasks with two versions of the inputs.
-  Check all reference artifacts and pair the comparison job with OfficeRelay.
-- [x] Run the invoice and report jobs through OfficeRelay. Check named targets
+  Check all reference artifacts and pair the comparison job with OfficeRoutines.
+- [x] Run the invoice and report jobs through OfficeRoutines. Check named targets
   across template changes, and publish all verified results in a new directory.
 
 ## Command compatibility
@@ -22,7 +22,9 @@ binary and choose a saved job for work they currently script or repeat by hand.
 - [x] Qualify OfficeCLI passthrough with JSON reads, UTF-8 batch stdin, paths
   containing spaces, native failures, and interruption on macOS arm64 and
   Linux arm64. Cross-build for arm64 and amd64 on macOS, Linux, and Windows.
-- [ ] Run the passthrough checks on Windows and verify console interruption.
+- [x] Qualify Windows ARM64 passthrough, Ctrl+Break, wrapper termination,
+  and quoted writes through a batch launcher with OfficeCLI 1.0.163.
+  The November 26 follow-up used the earlier 0.1.0-rc.14 build.
 - [x] Extend the versioned saved job format beyond comparison to compose
   multiple operations and outputs. Keep job commands in the `job` namespace.
 - [x] Expose a typed job tool over stdio MCP. Test side-by-side discovery
@@ -64,21 +66,74 @@ binary and choose a saved job for work they currently script or repeat by hand.
   writes with simulated Office hosts and the real transport.
 - [x] Take a fresh live snapshot at the beginning of a job. Invalidate
   affected data on edits, recalculation, a write, or connection loss.
+- [x] Enroll the Excel host once and automatically connect selected local
+  workbooks whose panes start when the workbook opens. Verify opening a
+  second workbook and restarting the companion on macOS arm64.
+- [x] Use full file paths as workbook IDs with optional aliases. Add status,
+  Disconnect, and Reconnect controls. Store enrollment and per-workbook
+  preferences across restarts. Verify a fresh live read and write after
+  relaunching Excel and the companion on macOS arm64.
+- [ ] Provide automatic pane activation when a newly selected live workbook
+  lacks an OfficeRoutines pane. Qualify native workbook path changes before
+  relying on unattended replay across Save As.
 - [ ] Qualify supported desktop Office versions with two open workbooks,
   unsolicited changes, large-range reads, and an unattended run with Excel
   open. Include deployment and recovery instructions.
 
+## Excel recipe recording and replay
+
+- [x] Record edits in a selected named table through the Excel pane. Capture
+  typed values before and after recording so multi-cell pastes and clears can
+  be reviewed together. Resolve changes by row key and column name. Let the
+  user save recorded values or expose them as recipe parameters.
+- [x] Keep a versioned recipe library in the companion. From the pane, let
+  users review and save recordings, manage recipes, select targets, preview
+  matched rows, start runs, and inspect per-workbook results. Export recipes
+  as versioned JSON for reuse on another machine.
+- [x] Add named replay under `ofrt job apply`. Use the same recipe
+  library and deterministic runner for the pane, CLI, and MCP so Recued can
+  invoke saved recipes from schedules. Resolve paired workbooks through
+  Office.js and selected saved XLSX files through OfficeCLI.
+- [x] Support typed value updates and clears in existing named tables through
+  both replay routes. Verify values after each write. Publish checked copies
+  by default for saved files. An explicit `--in-place` run stages and verifies
+  one closed workbook and checks its version under an OfficeRoutines file lock
+  before replacing it.
+- [x] Qualify capture of a single-cell edit, a multi-cell edit, and a clear in
+  desktop Excel on Mac. Replay the same recipe against reordered tables in a
+  paired workbook and saved files. Check output parity, repeat runs, missing
+  and duplicate keys, changed inputs, and publication after a verified
+  in-place edit.
+
+## Mac release candidate
+
+- [x] Preserve the source Excel date system in new recipes. Guard numeric
+  runs before writing to a workbook with a different date system.
+- [x] Add table and key selection, native file selection, durable pane run
+  receipts, and an owner control that revokes Excel enrollment.
+- [x] Qualify the signed Apple Silicon package with an isolated setup and
+  upgrade. With 0.1.0-rc.2, verify desktop Excel recording in both date
+  systems, a pane-started saved replay with a durable receipt, and four
+  independently checked saved copies with Excel closed. Check that a batch
+  with mismatched date systems publishes no copies.
+- [ ] Exercise the native file chooser interactively and verify first-time
+  certificate approval and pane activation from a clean macOS user account.
+- [ ] Qualify a supported deployment method for users beyond the controlled
+  Mac test pane pilot.
+
 ## Comparison and release
 
-- [x] Run all four saved-file workflow tasks with OfficeRelay and with
+- [x] Run all four saved-file workflow tasks with OfficeRoutines and with
   batched OfficeCLI reference jobs against the same versioned inputs.
 - [x] Record verified outputs, setup time and calls, repeat time and calls,
   and sampled process-tree peak RSS in the saved-file benchmarks. Record
   tool digests and host details.
 - [x] Run cold and repeated saved-file cases. Open the reference input
   workbooks in OfficeCLI resident mode in the session benchmark.
-- [ ] Run an independent live Excel qualification and record live timings.
+- [x] Run the independent desktop Excel fixture on macOS arm64 and record
+  initial and repeat live timings and saved-file checks.
 - [x] Verify the saved jobs on an initial and a changed second batch.
+- [x] Assign the Recued pack to the peer session.
 
 Power Query provides examples of reusable file discovery, column mappings,
 and merge operations. DuckDB provides a reference for processing larger data

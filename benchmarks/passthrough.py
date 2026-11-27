@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the installed OfficeCLI with the same commands through OfficeRelay."""
+"""Compare the installed OfficeCLI with the same commands through OfficeRoutines."""
 
 import argparse
 import hashlib
@@ -65,7 +65,7 @@ def saved_parts(file):
 def interrupt(program, environment, signum, arguments=("mcp",)):
     request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2024-11-05", "capabilities": {},
-        "clientInfo": {"name": "officerelay-passthrough", "version": "1"},
+        "clientInfo": {"name": "ofrt-passthrough", "version": "1"},
     }}
     windows = os.name == "nt"
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows
@@ -87,12 +87,27 @@ def interrupt(program, environment, signum, arguments=("mcp",)):
                 raise ValueError(f"unexpected OfficeCLI MCP response: {response}")
             if process.poll() is not None:
                 raise ValueError("the MCP process exited before interruption")
-            if windows:
+            if signum is None:
+                process.kill()
+            elif windows:
                 process.send_signal(signum)
             else:
                 os.killpg(process.pid, signum)
             process.wait(timeout=5)
-            stdout, stderr = process.communicate(timeout=5)
+            if signum is None:
+                # Keep stdin open while checking EOF. Closing it first would
+                # let an orphaned backend exit and hide a process leak.
+                output = SimpleQueue()
+                Thread(target=lambda: output.put((process.stdout.read(), process.stderr.read())),
+                       daemon=True).start()
+                try:
+                    stdout, stderr = output.get(timeout=5)
+                except Empty as err:
+                    raise ValueError("backend kept its pipes after the launched PID was killed") from err
+                finally:
+                    process.stdin.close()
+            else:
+                stdout, stderr = process.communicate(timeout=5)
             return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
         finally:
             if process.poll() is None:
@@ -122,20 +137,62 @@ def finish(signum, frame):
 signal.signal(signal.SIGBREAK, finish)
 request = json.loads(sys.stdin.readline())
 print(json.dumps({'id': request['id'], 'result': {'protocolVersion': '2024-11-05'}}), flush=True)
-time.sleep(12)
+while True:
+    time.sleep(0.05)
 """
     arguments = ("-c", script)
     direct = interrupt(sys.executable, env, signum, arguments)
-    wrapped = interrupt(wrapper, dict(env, OFFICERELAY_OFFICECLI=sys.executable), signum, arguments)
+    wrapped = interrupt(wrapper, dict(env, OFRT_OFFICECLI=sys.executable), signum, arguments)
     if (direct.returncode, direct.stdout.strip(), direct.stderr.strip()) != (
             47, b"backend received Ctrl+Break", b"backend completed shutdown"):
         raise ValueError("the direct console probe did not finish its interrupt handler")
     return matched("windows_console_backend_shutdown", direct, wrapped)
 
 
+def resident_handoff(backend, wrapper, env, root, workbook):
+    settings = dict(env, OFFICECLI_RESIDENT_FLUSH="off")
+    settings.pop("OFFICECLI_NO_AUTO_RESIDENT")
+    before = workbook.read_bytes()
+
+    def call(program, *args):
+        process = invoke(program, [args[0], workbook.name, *args[1:]], settings, root)
+        process.check_returncode()
+
+    call(wrapper, "open")
+    try:
+        call(backend, "set", "/Sheet1/B2", "--prop", "value=37", "--json")
+        if workbook.read_bytes() != before:
+            raise ValueError("the resident session did not survive the wrapped open")
+        call(backend, "save")
+        if xlsx_rows(workbook)[1][1] != 37:
+            raise ValueError("the resident save did not persist the edit")
+    finally:
+        call(backend, "close")
+    return {"case": "resident_handoff", "saved_value": 37}
+
+
+def windows_batch_launcher(backend, wrapper, env, root, workbook):
+    shim = root / "Launchers & tools (test) %OFRT_TEST_LITERAL%" / "officecli.cmd"
+    shim.parent.mkdir()
+    shim.write_bytes(b'@echo off\r\n"%OFRT_TEST_BACKEND%" %*\r\nexit /b %errorlevel%\r\n')
+    settings = dict(env, OFRT_OFFICECLI=str(shim), OFRT_TEST_BACKEND=backend,
+                    OFRT_TEST_LITERAL="variable expansion changed the value")
+    before = workbook.read_bytes()
+    text = 'À revoir & 東京 (stock) ^! "quoted" | <review> %OFRT_TEST_LITERAL%'
+    write = ["set", workbook.name, "/Sheet1/A2", "--prop", f"value={text}", "--json"]
+    direct = invoke(backend, write, settings, root)
+    direct.check_returncode()
+    workbook.write_bytes(before)
+    wrapped = invoke(wrapper, write, settings, root)
+    result = matched("windows_batch_launcher_quoted_write", direct, wrapped)
+    if xlsx_rows(workbook)[1][0] != text:
+        raise ValueError("the batch launcher changed the persisted value")
+    return result, settings
+
+
 def compare(backend, wrapper):
-    env = dict(os.environ, OFFICERELAY_OFFICECLI=backend, OFFICECLI_NO_AUTO_RESIDENT="1")
-    with tempfile.TemporaryDirectory(prefix="officerelay passthrough ") as directory:
+    env = dict(os.environ, OFRT_OFFICECLI=backend, OFFICECLI_NO_AUTO_RESIDENT="1")
+    with tempfile.TemporaryDirectory(prefix="ofrt passthrough ") as directory:
         root = Path(directory)
         filename = "Orders & stock (draft).xlsx"
         workbook = root / filename
@@ -175,6 +232,15 @@ def compare(backend, wrapper):
         if xlsx_rows(workbook) != [["Item", "Quantity"], [value, 27]] or saved_parts(workbook) != direct_parts:
             raise ValueError("saved workbook parts differ from the direct OfficeCLI edit")
 
+        results.append(resident_handoff(backend, wrapper, env, root, workbook))
+        if os.name == "nt":
+            result, settings = windows_batch_launcher(backend, wrapper, env, root, workbook)
+            results.append(result)
+            direct_stop = interrupt(backend, env, None)
+            for name, backend_env in (("native", env), ("batch_launcher", settings)):
+                wrapped_stop = interrupt(wrapper, backend_env, None)
+                results.append(matched(f"windows_forced_stop_{name}", direct_stop, wrapped_stop))
+
     interrupt_signals = []
     if os.name == "posix":
         interrupt_signals = [signal.SIGINT, signal.SIGTERM]
@@ -192,12 +258,12 @@ def compare(backend, wrapper):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--officecli", default=os.environ.get("OFFICERELAY_OFFICECLI", "officecli"))
-    wrapper_name = "bin/officerelay.exe" if os.name == "nt" else "bin/officerelay"
-    parser.add_argument("--officerelay", default=os.environ.get("OFFICERELAY_BINARY", wrapper_name))
+    parser.add_argument("--officecli", default=os.environ.get("OFRT_OFFICECLI", "officecli"))
+    wrapper_name = "bin/ofrt.exe" if os.name == "nt" else "bin/ofrt"
+    parser.add_argument("--ofrt", default=os.environ.get("OFRT_BINARY", wrapper_name))
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    backend, wrapper = resolve(args.officecli), resolve(args.officerelay)
+    backend, wrapper = resolve(args.officecli), resolve(args.ofrt)
     result = compare(backend, wrapper)
     receipt = {"platform": platform.platform(),
                "officecli_version": subprocess.check_output([backend, "--version"], text=True).strip(),

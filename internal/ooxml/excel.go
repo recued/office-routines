@@ -2,14 +2,16 @@ package ooxml
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
-	"officerelay/internal/staging"
+	"officeroutines/internal/staging"
 )
 
 type ExcelTable struct {
@@ -28,7 +30,7 @@ type ExcelTableBounds struct {
 func (table ExcelTable) Bounds() (ExcelTableBounds, error) {
 	start, end, ok := strings.Cut(table.Range, ":")
 	if !ok {
-		return ExcelTableBounds{}, fmt.Errorf("invalid table range %q", table.Range)
+		end = start
 	}
 	firstColumn, firstRow, err := excelize.CellNameToCoordinates(start)
 	if err != nil {
@@ -46,11 +48,33 @@ func (table ExcelTable) Bounds() (ExcelTableBounds, error) {
 }
 
 type tableDefinition struct {
-	Name        string `xml:"name,attr"`
-	DisplayName string `xml:"displayName,attr"`
-	Range       string `xml:"ref,attr"`
-	Headers     *int   `xml:"headerRowCount,attr"`
-	Totals      int    `xml:"totalsRowCount,attr"`
+	part        string
+	Name        string        `xml:"name,attr"`
+	DisplayName string        `xml:"displayName,attr"`
+	Range       string        `xml:"ref,attr"`
+	Headers     *int          `xml:"headerRowCount,attr"`
+	Totals      int           `xml:"totalsRowCount,attr"`
+	Columns     []tableColumn `xml:"tableColumns>tableColumn"`
+	Filter      *struct {
+		Ref string `xml:"ref,attr"`
+	} `xml:"autoFilter"`
+}
+
+type tableColumn struct {
+	Name       string        `xml:"name,attr"`
+	Calculated *tableFormula `xml:"calculatedColumnFormula"`
+}
+
+type tableFormula struct {
+	Text  string `xml:",chardata"`
+	Array bool   `xml:"array,attr"`
+}
+
+type ExcelTableHeadings struct {
+	Name       string   `json:"name"`
+	Sheet      string   `json:"sheet"`
+	Columns    []string `json:"columns"`
+	Calculated []string `json:"calculated,omitempty"`
 }
 
 type worksheet struct {
@@ -62,10 +86,14 @@ type worksheet struct {
 // is streamed. The caller owns the source ReaderAt.
 type Workbook struct {
 	doc        *document
+	part       string
+	links      relationships
+	images     *excelImageIndex
 	sheets     []worksheet
 	tables     map[string][]tableDefinition
 	sharedPart string
 	shared     *sharedStrings
+	dateStyles map[int]bool
 	Date1904   bool
 }
 
@@ -108,7 +136,7 @@ func OpenWorkbook(file io.ReaderAt, size int64) (*Workbook, error) {
 	if err != nil {
 		return nil, err
 	}
-	book := &Workbook{doc: doc, Date1904: metadata.Properties.Date1904, tables: make(map[string][]tableDefinition)}
+	book := &Workbook{doc: doc, part: workbook, links: links, Date1904: metadata.Properties.Date1904, tables: make(map[string][]tableDefinition)}
 	for _, sheet := range metadata.Sheets {
 		if link, ok := links[sheet.Ref]; ok && strings.HasSuffix(link.kind, "/worksheet") {
 			book.sheets = append(book.sheets, worksheet{name: sheet.Name, part: link.part})
@@ -130,9 +158,53 @@ func (book *Workbook) Close() error {
 	return book.shared.close()
 }
 
+// TableHeadings lists named tables using their stored metadata.
+func (book *Workbook) TableHeadings() ([]ExcelTableHeadings, error) {
+	result := []ExcelTableHeadings{}
+	for _, sheet := range book.sheets {
+		tables, err := book.tableDefinitions(sheet)
+		if err != nil {
+			return nil, err
+		}
+		for _, table := range tables {
+			if (table.Headers != nil && *table.Headers != 1) || len(table.Columns) == 0 {
+				continue
+			}
+			name := table.Name
+			if name == "" {
+				name = table.DisplayName
+			}
+			entry := ExcelTableHeadings{Name: name, Sheet: sheet.name, Columns: make([]string, len(table.Columns))}
+			for i, column := range table.Columns {
+				entry.Columns[i] = column.Name
+				if column.Calculated != nil {
+					entry.Calculated = append(entry.Calculated, column.Name)
+				}
+			}
+			result = append(result, entry)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Sheet == result[j].Sheet {
+			return result[i].Name < result[j].Name
+		}
+		return result[i].Sheet < result[j].Sheet
+	})
+	return result, nil
+}
+
 func (book *Workbook) Sheet(name string) (string, error) {
 	sheet, err := book.worksheet(name)
 	return sheet.name, err
+}
+
+// SheetNames returns worksheets in workbook order.
+func (book *Workbook) SheetNames() []string {
+	names := make([]string, len(book.sheets))
+	for i, sheet := range book.sheets {
+		names[i] = sheet.name
+	}
+	return names
 }
 
 func (book *Workbook) worksheet(name string) (worksheet, error) {
@@ -177,6 +249,51 @@ func (book *Workbook) Table(sheet, name string) (ExcelTable, error) {
 	return found, nil
 }
 
+// TableCells streams the requested headers from the data rows of a named
+// table. Column coordinates are one-based worksheet column numbers.
+func (book *Workbook) TableCells(ctx context.Context, table ExcelTable, headers []string, area *staging.Area,
+	visit func(int, []int, []ExcelCell) error) ([]int, error) {
+	window, err := table.Bounds()
+	if err != nil {
+		return nil, err
+	}
+	var positions []int
+	fields := make([]ExcelCell, len(headers))
+	err = book.Cells(ctx, table.Sheet, area, func(number int, cells []ExcelCell) error {
+		if number == window.FirstRow {
+			indexes := make(map[string]int)
+			for index := window.FirstColumn; index <= min(window.LastColumn, len(cells)); index++ {
+				header := cells[index-1].Value
+				if indexes[header] != 0 {
+					return fmt.Errorf("duplicate target table header %q", header)
+				}
+				indexes[header] = index
+			}
+			for _, header := range headers {
+				index := indexes[header]
+				if index == 0 {
+					return fmt.Errorf("missing target table header %q", header)
+				}
+				positions = append(positions, index)
+			}
+		}
+		if number <= window.FirstRow || number > window.LastRow {
+			return nil
+		}
+		for i, index := range positions {
+			fields[i] = ExcelCell{}
+			if index <= len(cells) {
+				fields[i] = cells[index-1]
+			}
+		}
+		return visit(number, positions, fields)
+	})
+	if err == nil && len(positions) == 0 {
+		err = fmt.Errorf("target table header row is missing")
+	}
+	return positions, err
+}
+
 func (book *Workbook) tableDefinitions(sheet worksheet) ([]tableDefinition, error) {
 	if tables, found := book.tables[sheet.name]; found {
 		return tables, nil
@@ -196,6 +313,7 @@ func (book *Workbook) tableDefinitions(sheet worksheet) ([]tableDefinition, erro
 			if err := book.doc.decode(link.part, &table); err != nil {
 				return nil, err
 			}
+			table.part = link.part
 			tables = append(tables, table)
 		}
 	}

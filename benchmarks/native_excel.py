@@ -138,7 +138,7 @@ def run_case(args, fixture, cli):
     equal("open catalog on disk", digest(open_file), prepared["open_catalog_sha256"])
     report = (directory / "report.xlsx").resolve()
     report_before_sha256 = digest(report)
-    binary = executable(args.officerelay)
+    binary = executable(args.ofrt)
     args.out.mkdir()
     receipt = {"scope": LIVE_SCOPE, "case": args.case, "excel_build": args.excel_build,
                "fixture_sha256": meta["fixture_sha256"], "os": platform.platform(), "machine": platform.machine(),
@@ -204,7 +204,7 @@ def run_case(args, fixture, cli):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--officecli", default=os.getenv("OFFICERELAY_OFFICECLI", "officecli"))
+    parser.add_argument("--officecli", default=os.getenv("OFRT_OFFICECLI", "officecli"))
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("prepare", "run", "verify-report"):
         command = commands.add_parser(name)
@@ -221,8 +221,8 @@ def main():
             command.add_argument("--out", type=Path, required=True)
             command.add_argument("--excel-build", required=True)
             command.add_argument("--rss-pid", action="append", type=int, default=[], help="Include this Excel or companion process in the live RSS samples")
-            default = FIXTURE.parents[2] / "bin" / ("officerelay.exe" if os.name == "nt" else "officerelay")
-            command.add_argument("--officerelay", default=os.getenv("OFFICERELAY_BINARY", str(default)))
+            default = FIXTURE.parents[2] / "bin" / ("ofrt.exe" if os.name == "nt" else "ofrt")
+            command.add_argument("--ofrt", default=os.getenv("OFRT_BINARY", str(default)))
     args = parser.parse_args()
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     if args.command == "verify-report":
@@ -230,7 +230,7 @@ def main():
         print("Verified the saved report workbook.")
         return 0
     officecli = executable(args.officecli)
-    cli = OfficeCLI(officecli, dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFFICERELAY_OFFICECLI=officecli))
+    cli = OfficeCLI(officecli, dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFRT_OFFICECLI=officecli))
     if args.command == "prepare":
         prepare_cases(args.root, fixture, cli, large_catalog=args.large_catalog)
         return 0

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-	"officerelay/internal/staging"
+	"officeroutines/internal/staging"
 )
 
 func TestOneWorkbookReadFansOutToSeveralProjections(t *testing.T) {

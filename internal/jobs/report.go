@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"officerelay/internal/data"
-	"officerelay/internal/officecli"
-	"officerelay/internal/ooxml"
+	"officeroutines/internal/data"
+	"officeroutines/internal/officecli"
+	"officeroutines/internal/ooxml"
 )
 
 type ReportJob struct {
@@ -56,10 +56,10 @@ func refreshReport(ctx context.Context, reader *data.Reader, client *officecli.C
 	err = writeBundle(ctx, output, func(stage string) error {
 		note := filepath.Join(stage, filepath.Base(word))
 		presentation := filepath.Join(stage, filepath.Base(deck))
-		if err := data.CopySaved(word, note); err != nil {
+		if err := data.CopySaved(ctx, word, note); err != nil {
 			return err
 		}
-		if err := data.CopySaved(deck, presentation); err != nil {
+		if err := data.CopySaved(ctx, deck, presentation); err != nil {
 			return err
 		}
 		if err := refreshWord(ctx, client, spec, note, totals, overall); err != nil {
@@ -75,31 +75,35 @@ func refreshReport(ctx context.Context, reader *data.Reader, client *officecli.C
 
 func reportData(ctx context.Context, reader *data.Reader, directory string, spec ReportJob) (map[string]int64, int64, error) {
 	source := spec.Regions
+	selection := data.Selection{Path: relativeTo(directory, source.File), Sheet: source.Sheet}
+	return categoryTotals(ctx, reader, selection, source.Region, source.Quantity)
+}
+
+func categoryTotals(ctx context.Context, reader *data.Reader, source data.Selection, category, value string) (map[string]int64, int64, error) {
 	totals := make(map[string]int64)
 	var overall int64
-	err := reader.Project(ctx, relativeTo(directory, source.File), source.Sheet,
-		[]string{source.Region, source.Quantity}, func(_ int, fields []string) error {
-			name := fields[0]
-			if strings.TrimSpace(name) == "" {
-				return fmt.Errorf("region name is required")
-			}
-			if _, exists := totals[name]; exists {
-				return fmt.Errorf("duplicate report region %q", name)
-			}
-			count, err := data.NonnegativeInteger(fields[1], source.Quantity)
-			if err != nil {
-				return err
-			}
-			if count > maxExcelInteger {
-				return fmt.Errorf("region %q quantity exceeds the exact chart integer range", name)
-			}
-			if overall > math.MaxInt64-count {
-				return fmt.Errorf("report total overflow")
-			}
-			totals[name] = count
-			overall += count
-			return nil
-		})
+	err := reader.ProjectSelection(ctx, source, []string{category, value}, func(_ int, fields []string, _ data.Format) error {
+		name := fields[0]
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("region name is required")
+		}
+		if _, exists := totals[name]; exists {
+			return fmt.Errorf("duplicate report region %q", name)
+		}
+		count, err := data.NonnegativeInteger(fields[1], value)
+		if err != nil {
+			return err
+		}
+		if count > maxExcelInteger {
+			return fmt.Errorf("region %q quantity exceeds the exact chart integer range", name)
+		}
+		if overall > math.MaxInt64-count {
+			return fmt.Errorf("report total overflow")
+		}
+		totals[name] = count
+		overall += count
+		return nil
+	})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -178,42 +182,73 @@ func refreshWord(ctx context.Context, client *officecli.Client, spec ReportJob, 
 }
 
 func refreshDeck(ctx context.Context, client *officecli.Client, spec ReportJob, path string, totals map[string]int64) error {
+	plan, err := prepareChart(path, spec.PowerPoint.Chart, spec.PowerPoint.Series, totals)
+	if err != nil {
+		return err
+	}
+	return plan.write(ctx, client, path)
+}
+
+type chartPlan struct {
+	expected ooxml.PowerPoint
+	edit     officecli.Edit
+	sample   []ooxml.TextChange
+	chart    *ooxml.Chart
+	index    int
+}
+
+func prepareChart(path, chartName, seriesName string, totals map[string]int64) (chartPlan, error) {
+	var plan chartPlan
 	expected, err := ooxml.ReadPowerPoint(path)
 	if err != nil {
-		return err
+		return plan, err
 	}
-	chart, err := expected.Chart(spec.PowerPoint.Chart)
+	chart, err := expected.Chart(chartName)
 	if err != nil {
-		return err
+		return plan, err
 	}
-	index, series, err := chart.NamedSeries(spec.PowerPoint.Series)
+	index, series, err := chart.NamedSeries(seriesName)
 	if err != nil {
-		return err
+		return plan, err
 	}
 	if len(series.Categories) != len(totals) || len(series.Values) != len(series.Categories) {
-		return fmt.Errorf("PowerPoint chart categories must match the report source")
+		return plan, fmt.Errorf("PowerPoint chart categories must match the report source")
 	}
 	seen := make(map[string]bool)
 	for i, key := range series.Categories {
 		count, exists := totals[key]
 		if !exists || seen[key] {
-			return fmt.Errorf("PowerPoint category %q occurs twice or has no corresponding source row", key)
+			return plan, fmt.Errorf("PowerPoint category %q occurs twice or has no corresponding source row", key)
 		}
 		seen[key] = true
-		series.Values[i] = strconv.FormatInt(count, 10)
+		value := strconv.FormatInt(count, 10)
+		if len(plan.sample) < 25 {
+			plan.sample = append(plan.sample, ooxml.TextChange{Target: key, Before: series.Values[i], After: value})
+		}
+		series.Values[i] = value
 	}
-	edit := officecli.Edit{
+	plan.expected = expected
+	plan.chart, plan.index = chart, index
+	plan.edit = officecli.Edit{
 		Command: "set", Path: fmt.Sprintf("/slide[%d]/chart[@id=%d]", chart.Slide, chart.ID),
 		Props: map[string]any{fmt.Sprintf("series%d.values", index): strings.Join(series.Values, ",")},
 	}
-	if err := client.Batch(ctx, path, []officecli.Edit{edit}); err != nil {
+	return plan, nil
+}
+
+func (plan chartPlan) write(ctx context.Context, client *officecli.Client, path string) error {
+	if err := client.Batch(ctx, path, []officecli.Edit{plan.edit}); err != nil {
 		return err
 	}
+	return plan.verify(path)
+}
+
+func (plan chartPlan) verify(path string) error {
 	actual, err := ooxml.ReadPowerPoint(path)
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(actual, expected) {
+	if !reflect.DeepEqual(actual, plan.expected) {
 		return fmt.Errorf("saved slide text, chart identities, or series differ from the prepared report")
 	}
 	return nil

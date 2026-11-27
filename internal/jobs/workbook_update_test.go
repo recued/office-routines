@@ -26,7 +26,7 @@ func TestSavedWorkbookUpdateRejectsAmbiguityBeforeWriting(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			root := t.TempDir()
-			t.Setenv("OFFICERELAY_OFFICECLI", filepath.Join(root, "unused-officecli"))
+			t.Setenv("OFRT_OFFICECLI", filepath.Join(root, "unused-officecli"))
 			template := filepath.Join(root, "template.xlsx")
 			book := excelize.NewFile()
 			defer book.Close()

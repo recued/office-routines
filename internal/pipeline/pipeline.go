@@ -11,9 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"officerelay/internal/data"
-	"officerelay/internal/officecli"
-	"officerelay/internal/staging"
+	"officeroutines/internal/data"
+	"officeroutines/internal/filescope"
+	"officeroutines/internal/officecli"
+	"officeroutines/internal/staging"
 )
 
 type relation struct {
@@ -32,7 +33,11 @@ type engine struct {
 }
 
 // Run writes and checks the configured outputs in a private staging directory.
-func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage string) (result Result, err error) {
+func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage string) (Result, error) {
+	return execute(ctx, reader, spec, inputs, stage, nil)
+}
+
+func execute(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage string, preview *WorkbookPreview) (result Result, err error) {
 	if len(spec.Sources) == 0 || len(spec.Outputs) == 0 {
 		return result, fmt.Errorf("a pipeline needs sources and outputs")
 	}
@@ -82,6 +87,14 @@ func Run(ctx context.Context, reader *data.Reader, spec Spec, inputs, stage stri
 		}
 	}
 	for _, output := range spec.Outputs {
+		if preview != nil {
+			table, err := run.table(output.Table)
+			if err != nil {
+				return result, err
+			}
+			result.Rows, err = run.patchWorkbook(ctx, table, inputs, stage, output, preview)
+			return result, err
+		}
 		if target != nil {
 			write, err := run.patchLive(ctx, output.Table, *target, targetVersion)
 			if err != nil {
@@ -175,7 +188,7 @@ func (run *engine) planSource(ctx context.Context, root string, source Source, p
 			parts = append(parts, part)
 			continue
 		}
-		paths, err := inputPaths(root, input)
+		paths, err := inputPaths(ctx, root, input)
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +204,7 @@ func (run *engine) planSource(ctx context.Context, root string, source Source, p
 	return parts, nil
 }
 
-func inputPaths(root string, input Input) ([]string, error) {
+func inputPaths(ctx context.Context, root string, input Input) ([]string, error) {
 	if strings.TrimSpace(input.Path) == "" {
 		return nil, fmt.Errorf("a source path is required")
 	}
@@ -206,6 +219,10 @@ func inputPaths(root string, input Input) ([]string, error) {
 		return nil, fmt.Errorf("a folder glob must select filenames within the folder")
 	}
 	if _, err := filepath.Match(input.Glob, ""); err != nil {
+		return nil, err
+	}
+	path, err := filescope.Source(ctx, path)
+	if err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(path)
@@ -246,6 +263,10 @@ func headerMap(columns []Column, mappings map[string]string) ([]string, error) {
 
 func (run *engine) planFile(ctx context.Context, root string, selection data.Selection, columns []Column, headers []string, provenance Provenance, projections *[]data.Projection) (relation, error) {
 	var err error
+	selection.Path, err = filescope.Source(ctx, selection.Path)
+	if err != nil {
+		return relation{}, err
+	}
 	selection.Path, err = data.CanonicalPath(selection.Path)
 	if err != nil {
 		return relation{}, err

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [
+    {
+      "name": "catalog",
+      "files": [{"path": "catalog.xlsx", "table": "StockCatalog", "columns": {"sku": "SKU", "product": "Product"}}],
+      "columns": [{"name": "sku", "type": "text"}, {"name": "product", "type": "text"}]
+    },
+    {
+      "name": "adjustments",
+      "files": [{"path": "adjustments.csv"}],
+      "columns": [{"name": "sku", "type": "text"}, {"name": "units", "type": "integer"}]
+    }
+  ],
+  "steps": [{
+    "name": "ledger",
+    "op": "join",
+    "left": "catalog",
+    "right": "adjustments",
+    "join_kind": "left",
+    "keys": [{"left": "sku", "right": "sku"}]
+  }],
+  "outputs": [{"table": "ledger", "file": "ledger.csv"}]
+}

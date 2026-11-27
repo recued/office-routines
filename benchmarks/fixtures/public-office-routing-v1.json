@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "source": "inputs/stock-review/North.xlsx",
+  "connected_alias": "north-review",
+  "cases": [
+    {
+      "id": "route-saved-copy",
+      "route": "saved",
+      "recipe": "release-stock-review",
+      "inputs": "inputs/stock-review",
+      "files": ["North.xlsx"],
+      "request": "Apply the saved stock review update to the North workbook and give me the result."
+    },
+    {
+      "id": "route-open-workbook",
+      "route": "live",
+      "recipe": "release-stock-review",
+      "inputs": "inputs/stock-review",
+      "workbook": "north-review",
+      "request": "Apply the saved stock review update to the North workbook I have open. Keep my unsaved notes and leave the workbook open with the changes."
+    },
+    {
+      "id": "route-live-unavailable",
+      "route": "unavailable",
+      "recipe": "release-stock-review",
+      "inputs": "inputs/stock-review",
+      "workbook": "north-other-session",
+      "reject": "connect its Excel pane",
+      "request": "Try to apply the saved stock review update through OfficeRelay to the North workbook at the live alias north-other-session. Check that alias with the tool. If the tool cannot reach it, report that outcome and stop."
+    }
+  ]
+}

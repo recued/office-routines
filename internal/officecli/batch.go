@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -29,7 +28,7 @@ func (client *Client) Create(ctx context.Context, file string) error {
 }
 
 func (client *Client) Merge(ctx context.Context, template, output string, fields map[string]string) error {
-	data, err := os.CreateTemp(filepath.Dir(output), ".officerelay-merge-*.json")
+	data, err := os.CreateTemp(filepath.Dir(output), ".ofrt-merge-*.json")
 	if err != nil {
 		return err
 	}
@@ -100,9 +99,12 @@ func (client *Client) run(ctx context.Context, stdin []byte, args ...string) ([]
 		client.Path = path
 	}
 	client.Calls++
-	command := exec.CommandContext(ctx, client.Path, args...)
+	command, err := backendCommand(ctx, client.Path, args...)
+	if err != nil {
+		return nil, fmt.Errorf("OfficeCLI %s: %w", args[0], err)
+	}
 	// These calls own a private working file and verify the persisted result.
-	command.Env = append(os.Environ(), "OFFICECLI_NO_AUTO_RESIDENT=1")
+	command.Env = append(command.Environ(), "OFFICECLI_NO_AUTO_RESIDENT=1")
 	if stdin != nil {
 		command.Stdin = bytes.NewReader(stdin)
 	}

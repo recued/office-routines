@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"officerelay/internal/data"
-	"officerelay/internal/staging"
+	"officeroutines/internal/data"
+	"officeroutines/internal/staging"
 )
 
 const maxSnapshotBytes = 64 << 20

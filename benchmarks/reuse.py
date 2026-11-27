@@ -43,7 +43,7 @@ class MCP:
         try:
             self.initialize = self.request("initialize", {
                 "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "officerelay-benchmark", "version": "1"},
+                "clientInfo": {"name": "ofrt-benchmark", "version": "1"},
             })
             self.send("notifications/initialized")
         except BaseException:
@@ -95,7 +95,7 @@ class MCP:
 
     def run(self, spec, inputs, destination):
         result = self.request("tools/call", {
-            "name": "officerelay_run_job",
+            "name": "officeroutines_run_job",
             "arguments": {"job_path": str(spec), "input_directory": str(inputs), "output_path": str(destination)},
         })
         if result.get("isError"):
@@ -107,7 +107,7 @@ def run_session(task, lane, directory, fixture_paths, fixtures, round_number, bi
     inputs = directory / "inputs"
     spec = FIXTURE.parents[1] / "jobs" / f"{task}.json"
     workbook = inputs / WORKBOOKS[task]
-    cli = OfficeCLI(env["OFFICERELAY_OFFICECLI"], env)
+    cli = OfficeCLI(env["OFRT_OFFICECLI"], env)
     with ExitStack() as session:
         setup_start = time.perf_counter()
         mcp = None
@@ -115,7 +115,8 @@ def run_session(task, lane, directory, fixture_paths, fixtures, round_number, bi
             budget = CACHE_BYTES if lane == "relay-cache-on" else 0
             mcp = session.enter_context(MCP([binary, "job", "mcp", "--cache-bytes", str(budget)], env))
             tools = mcp.request("tools/list")["tools"]
-            equal("OfficeRelay tool list", [tool["name"] for tool in tools], ["officerelay_run_job"])
+            equal("OfficeRoutines job tool available",
+                  any(tool["name"] == "officeroutines_run_job" for tool in tools), True)
         session_setup_ms = round((time.perf_counter() - setup_start) * 1000, 3) if mcp is not None else 0
         resident = None
         open_workbook = ExitStack()
@@ -189,15 +190,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=WORKBOOKS)
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--officecli", default=os.environ.get("OFFICERELAY_OFFICECLI", "officecli"))
-    binary = FIXTURE.parents[2] / "bin" / ("officerelay.exe" if os.name == "nt" else "officerelay")
-    parser.add_argument("--officerelay", default=os.environ.get("OFFICERELAY_BINARY", str(binary)))
+    parser.add_argument("--officecli", default=os.environ.get("OFRT_OFFICECLI", "officecli"))
+    binary = FIXTURE.parents[2] / "bin" / ("ofrt.exe" if os.name == "nt" else "ofrt")
+    parser.add_argument("--ofrt", default=os.environ.get("OFRT_BINARY", str(binary)))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    officecli, binary = executable(args.officecli), executable(args.officerelay)
-    env = dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFFICERELAY_OFFICECLI=officecli)
+    officecli, binary = executable(args.officecli), executable(args.ofrt)
+    env = dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFRT_OFFICECLI=officecli)
     payload = FIXTURE.read_bytes()
     fixtures = json.loads(payload)
     cli = OfficeCLI(officecli, env)
@@ -210,7 +211,7 @@ def main():
         "officerelay_sha256": hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
         "rss_interval_ms": INTERVAL_MS, "cache_budget_bytes": CACHE_BYTES, "attempts": [],
     }
-    with tempfile.TemporaryDirectory(prefix="officerelay-reuse-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="ofrt-reuse-") as temporary:
         root = Path(temporary).resolve()
         for task in (args.task,) if args.task else WORKBOOKS:
             (root / task).mkdir()

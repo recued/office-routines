@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/data"
 )
 
 func TestCompareRejectsAmbiguousOrInexactBalances(t *testing.T) {

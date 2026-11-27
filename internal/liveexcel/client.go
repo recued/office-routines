@@ -11,11 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
+	"strconv"
 	"sync"
 	"time"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/appconfig"
+	"officeroutines/internal/data"
 )
 
 type Client struct {
@@ -39,7 +40,7 @@ func (c *Client) Close() {
 }
 
 func (c *Client) configure() error {
-	payload, err := os.ReadFile(c.path)
+	payload, _, err := appconfig.ReadPrivateFile(c.path, 128<<10)
 	if err != nil {
 		return err
 	}
@@ -48,20 +49,26 @@ func (c *Client) configure() error {
 		return fmt.Errorf("decode Excel connection: %w", err)
 	}
 	u, err := url.Parse(info.Origin)
-	if err != nil || u.Scheme != "https" || u.Hostname() != "localhost" || u.Port() == "" ||
-		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || info.Token == "" {
-		return fmt.Errorf("Excel connection must point to a local HTTPS companion")
+	if err != nil || u.Hostname() != "localhost" || u.User != nil || info.Token == "" || !info.validKind() {
+		return fmt.Errorf("the connection file must point to a local OfficeRoutines companion")
 	}
-	certs := x509.NewCertPool()
-	if !certs.AppendCertsFromPEM([]byte(info.Certificate)) {
-		return fmt.Errorf("Excel connection has no valid certificate")
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 ||
+		info.Origin != u.Scheme+"://localhost:"+u.Port() || !info.matchesTransport() {
+		return fmt.Errorf("the connection file must specify a valid local HTTP or HTTPS origin")
 	}
 	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: certs, MinVersion: tls.VersionTLS12},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:"+u.Port())
 		},
 		IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 5 * time.Second,
+	}
+	if u.Scheme == "https" {
+		certs := x509.NewCertPool()
+		if !certs.AppendCertsFromPEM([]byte(info.Certificate)) {
+			return fmt.Errorf("the HTTPS connection file has no valid certificate")
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: certs, MinVersion: tls.VersionTLS12}
 	}
 	c.info, c.http = info, &http.Client{
 		Transport: transport, Timeout: 2 * time.Minute,
@@ -89,7 +96,22 @@ func (c *Client) Patch(ctx context.Context, patch data.LivePatch) (data.LiveWrit
 	}, err
 }
 
+func (c *Client) PairingCode(ctx context.Context) (string, error) {
+	message, err := c.call(ctx, "pairing-code", nil, nil)
+	return message.PairingCode, err
+}
+
+func (c *Client) ForgetExcel(ctx context.Context) (string, error) {
+	message, err := c.call(ctx, "forget-excel", nil, nil)
+	return message.PairingCode, err
+}
+
 func (c *Client) call(ctx context.Context, op string, args any, receive func(data.LiveBatch) error) (frame, error) {
+	patch, writing := args.(data.LivePatch)
+	writing = writing && !patch.Preview
+	if text, ok := args.(textRequest); ok {
+		writing = !text.Preview
+	}
 	c.once.Do(func() { c.err = c.configure() })
 	if c.err != nil {
 		return frame{}, c.err
@@ -106,8 +128,8 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	req.Header.Set("Content-Type", "application/json")
 	response, err := c.http.Do(req)
 	if err != nil {
-		if op == "patch" {
-			return frame{}, fmt.Errorf("live write outcome could not be verified; inspect the table before retrying: %w", err)
+		if writing {
+			return frame{}, unconfirmedReply(err)
 		}
 		return frame{}, fmt.Errorf("Excel companion: %w", err)
 	}
@@ -116,14 +138,15 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	for {
 		var message frame
 		if err := decoder.Decode(&message); err != nil {
-			if op == "patch" {
-				return frame{}, fmt.Errorf("live write outcome could not be verified; inspect the table before retrying: %w", err)
+			if writing {
+				return frame{}, unconfirmedReply(err)
 			}
 			return frame{}, fmt.Errorf("incomplete companion reply: %w", err)
 		}
 		switch message.Type {
 		case "done":
-			if response.StatusCode == http.StatusOK && message.Binding != "" {
+			control := op == "pairing-code" || op == "forget-excel"
+			if response.StatusCode == http.StatusOK && ((control && message.PairingCode != "") || (!control && message.Binding != "")) {
 				return message, nil
 			}
 		case "batch":
@@ -134,8 +157,19 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 				continue
 			}
 		case "error":
+			if writing && message.Uncertain {
+				return frame{}, &unverifiedWrite{cause: errors.New(message.Message)}
+			}
 			return frame{}, errors.New(message.Message)
 		}
-		return frame{}, fmt.Errorf("invalid companion reply for %s", op)
+		err := fmt.Errorf("invalid companion reply for %s", op)
+		if writing {
+			return frame{}, unconfirmedReply(err)
+		}
+		return frame{}, err
 	}
+}
+
+func unconfirmedReply(err error) error {
+	return &unverifiedWrite{cause: fmt.Errorf("live write outcome could not be verified; inspect the table before retrying: %w", err)}
 }

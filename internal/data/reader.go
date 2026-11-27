@@ -13,8 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"officerelay/internal/ooxml"
-	"officerelay/internal/staging"
+	"officeroutines/internal/filescope"
+	"officeroutines/internal/ooxml"
+	"officeroutines/internal/staging"
 )
 
 type ReadStats struct {
@@ -67,7 +68,11 @@ func (reader *Reader) ProjectAll(ctx context.Context, projections []Projection) 
 		if err := validHeaders(projection.Columns); err != nil {
 			return fmt.Errorf("%s: %w", projection.Selection.Path, err)
 		}
-		path, err := CanonicalPath(projection.Selection.Path)
+		path, err := filescope.Source(ctx, projection.Selection.Path)
+		if err != nil {
+			return err
+		}
+		path, err = CanonicalPath(path)
 		if err != nil {
 			return err
 		}

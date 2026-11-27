@@ -27,7 +27,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def catalog(path, count, width, origin):
+def catalog(path, count, width, origin, shared_strings=True):
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     office_type = "application/vnd.openxmlformats-officedocument.spreadsheetml."
@@ -40,8 +40,12 @@ def catalog(path, count, width, origin):
             f'<Relationship Id="rId{i}" Type="{office}/{kind}" Target="{target}"/>'
             for i, (kind, target) in enumerate(items, 1)) + "</Relationships>"
     with ZipFile(path, "w", compression=ZIP_DEFLATED) as book:
-        parts = (("/xl/workbook.xml", "sheet.main"), ("/xl/worksheets/sheet1.xml", "worksheet"),
-                 ("/xl/sharedStrings.xml", "sharedStrings"), ("/xl/tables/table1.xml", "table"))
+        parts = [("/xl/workbook.xml", "sheet.main"), ("/xl/worksheets/sheet1.xml", "worksheet"),
+                 ("/xl/tables/table1.xml", "table")]
+        workbook_links = [("worksheet", "worksheets/sheet1.xml")]
+        if shared_strings:
+            parts.insert(2, ("/xl/sharedStrings.xml", "sharedStrings"))
+            workbook_links.append(("sharedStrings", "sharedStrings.xml"))
         content = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         content += '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         content += "".join(f'<Override PartName="{name}" ContentType="{office_type}{kind}+xml"/>' for name, kind in parts)
@@ -49,27 +53,33 @@ def catalog(path, count, width, origin):
         book.writestr("_rels/.rels", relationship((("officeDocument", "xl/workbook.xml"),)))
         book.writestr("xl/workbook.xml", (f'<workbook xmlns="{main}" xmlns:r="{office}"><sheets>'
                                          '<sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'))
-        book.writestr("xl/_rels/workbook.xml.rels", relationship((("worksheet", "worksheets/sheet1.xml"),
-                                                                  ("sharedStrings", "sharedStrings.xml"))))
+        book.writestr("xl/_rels/workbook.xml.rels", relationship(workbook_links))
         book.writestr("xl/worksheets/_rels/sheet1.xml.rels", relationship((("table", "../tables/table1.xml"),)))
         book.writestr("xl/tables/table1.xml", (f'<table xmlns="{main}" id="1" name="StockCatalog" '
                                               f'displayName="StockCatalog" ref="{region}" totalsRowShown="0">'
                                               f'<autoFilter ref="{region}"/><tableColumns count="2">'
                                               '<tableColumn id="1" name="SKU"/><tableColumn id="2" name="Product"/>'
                                               '</tableColumns></table>'))
-        with book.open("xl/sharedStrings.xml", "w") as strings:
-            strings.write(f'<sst xmlns="{main}" count="{2*count+2}" uniqueCount="{2*count+2}">'.encode())
-            strings.write(b"<si><t>SKU</t></si><si><t>Product</t></si>")
-            for i in range(count):
-                product = escape(f"Product {i:06d} " + "x" * (width - 15))
-                strings.write(f"<si><t>{i:06d}</t></si><si><t>{product}</t></si>".encode())
-            strings.write(b"</sst>")
+        if shared_strings:
+            with book.open("xl/sharedStrings.xml", "w") as strings:
+                strings.write(f'<sst xmlns="{main}" count="{2*count+2}" uniqueCount="{2*count+2}">'.encode())
+                strings.write(b"<si><t>SKU</t></si><si><t>Product</t></si>")
+                for i in range(count):
+                    product = escape(f"Product {i:06d} " + "x" * (width - 15))
+                    strings.write(f"<si><t>{i:06d}</t></si><si><t>{product}</t></si>".encode())
+                strings.write(b"</sst>")
         with book.open("xl/worksheets/sheet1.xml", "w") as sheet:
             sheet.write(f'<worksheet xmlns="{main}" xmlns:r="{office}"><sheetData>'.encode())
             for i in range(count + 1):
                 row = first + i
-                sheet.write((f'<row r="{row}"><c r="{column}{row}" t="s"><v>{2*i}</v></c>'
-                             f'<c r="{second}{row}" t="s"><v>{2*i+1}</v></c></row>').encode())
+                if shared_strings:
+                    cells = (f'<c r="{column}{row}" t="s"><v>{2*i}</v></c>'
+                             f'<c r="{second}{row}" t="s"><v>{2*i+1}</v></c>')
+                else:
+                    sku, product = ("SKU", "Product") if i == 0 else (f"{i-1:06d}", f"Product {i-1:06d} " + "x" * (width - 15))
+                    cells = (f'<c r="{column}{row}" t="inlineStr"><is><t>{sku}</t></is></c>'
+                             f'<c r="{second}{row}" t="inlineStr"><is><t>{escape(product)}</t></is></c>')
+                sheet.write(f'<row r="{row}">{cells}</row>'.encode())
             sheet.write(b'</sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>')
 
 
@@ -121,13 +131,13 @@ def check_outputs(case, output, expected, count):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--officecli", default=os.getenv("OFFICERELAY_OFFICECLI", "officecli"))
-    default = FIXTURE.parents[2] / "bin" / ("officerelay.exe" if os.name == "nt" else "officerelay")
-    parser.add_argument("--officerelay", default=os.getenv("OFFICERELAY_BINARY", str(default)))
+    parser.add_argument("--officecli", default=os.getenv("OFRT_OFFICECLI", "officecli"))
+    default = FIXTURE.parents[2] / "bin" / ("ofrt.exe" if os.name == "nt" else "ofrt")
+    parser.add_argument("--ofrt", default=os.getenv("OFRT_BINARY", str(default)))
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    binary, officecli = executable(args.officerelay), executable(args.officecli)
-    env = dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFFICERELAY_OFFICECLI=officecli)
+    binary, officecli = executable(args.ofrt), executable(args.officecli)
+    env = dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFRT_OFFICECLI=officecli)
     sizes = json.loads(LARGE.read_bytes())
     report = {"fixture_sha256": digest(LARGE), "host": platform.platform(), "officecli": OfficeCLI(officecli, env).run("--version").strip(),
               "officecli_sha256": digest(Path(officecli)), "officerelay_sha256": digest(Path(binary)), "rss_interval_ms": INTERVAL_MS,
@@ -140,7 +150,7 @@ def main():
     spec["steps"].append({"name": "catalog_size", "op": "group", "input": "keys", "totals": [{"name": "items", "op": "count"}]})
     spec["outputs"].append({"table": "catalog_size", "file": "catalog-count.csv"})
 
-    with tempfile.TemporaryDirectory(prefix="officerelay-large-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="ofrt-large-") as tmp:
         root = Path(tmp)
         spec_file = root / "pipeline.json"
         spec_file.write_text(json.dumps(spec), encoding="utf-8")
@@ -195,14 +205,14 @@ def main():
                 attempt["error"] = str(failure)
 
         for i, case in enumerate(expected):
-            for lane in (("officecli", "officerelay") if i == 0 else ("officerelay", "officecli")):
+            for lane in (("officecli", "officeroutines") if i == 0 else ("officeroutines", "officecli")):
                 with PeakRSS() as memory:
                     attempt = run_case(lane, case)
                 attempt.update(memory.metrics())
                 verify(attempt)
                 report["attempts"].append(attempt)
         with PeakRSS() as memory, ThreadPoolExecutor(max_workers=2) as workers:
-            parallel = list(workers.map(lambda case: run_case("officerelay", case, parallel=True), expected))
+            parallel = list(workers.map(lambda case: run_case("officeroutines", case, parallel=True), expected))
         for attempt in parallel:
             verify(attempt)
         report["attempts"].extend(parallel)

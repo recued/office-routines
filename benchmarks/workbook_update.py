@@ -92,12 +92,12 @@ def reference(cli, inputs, output):
     cli.batch(output / NAME, tasks)
 
 
-def saved_cells(path):
+def saved_cells(path, sheet="Sheet1"):
     with ZipFile(path) as package:
         shared = []
         if "xl/sharedStrings.xml" in package.namelist():
             shared = [texts(node, ".//s:t") for node in xml(package, "xl/sharedStrings.xml")]
-        sheet = xml(package, xlsx_sheet(package, "Sheet1"))
+        sheet = xml(package, xlsx_sheet(package, sheet))
         values = {}
         for cell in sheet.findall("s:sheetData/s:row/s:c", NS):
             kind = cell.get("t", "n")
@@ -142,15 +142,15 @@ def check(saved, template, case):
 
 
 def run(args):
-    backend, candidate = executable(args.officecli), executable(args.officerelay)
-    env = dict(os.environ, OFFICERELAY_OFFICECLI=backend, OFFICECLI_NO_AUTO_RESIDENT="1")
+    backend, candidate = executable(args.officecli), executable(args.ofrt)
+    env = dict(os.environ, OFRT_OFFICECLI=backend, OFFICECLI_NO_AUTO_RESIDENT="1")
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     receipt = {"host": platform.platform(), "fixture_sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
                "job_sha256": hashlib.sha256(JOB.read_bytes()).hexdigest(),
                "officecli_sha256": hashlib.sha256(Path(backend).read_bytes()).hexdigest(),
                "officerelay_sha256": hashlib.sha256(Path(candidate).read_bytes()).hexdigest(),
                "officecli_version": subprocess.check_output([backend, "--version"], text=True).strip(), "attempts": []}
-    with tempfile.TemporaryDirectory(prefix="officerelay-saved-table-") as directory:
+    with tempfile.TemporaryDirectory(prefix="ofrt-saved-table-") as directory:
         root = Path(directory)
         for name in CASES:
             case = fixture[name]
@@ -160,7 +160,7 @@ def run(args):
             prepare(cli, inputs, case)
             setup_ms, setup_calls = 1000 * (time.perf_counter() - start), cli.calls
             before = hashes(inputs)
-            for lane in ("officecli", "officerelay"):
+            for lane in ("officecli", "officeroutines"):
                 output = inputs.parent / lane
                 calls = cli.calls
                 entry = {"case": name, "lane": lane, "setup_ms": setup_ms, "setup_calls": setup_calls, "passed": False}
@@ -191,8 +191,8 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--officecli", default=os.getenv("OFFICERELAY_OFFICECLI", "officecli"))
-    binary = "officerelay.exe" if os.name == "nt" else "officerelay"
-    parser.add_argument("--officerelay", default=os.getenv("OFFICERELAY_BINARY", str(ROOT.parent / "bin" / binary)))
+    parser.add_argument("--officecli", default=os.getenv("OFRT_OFFICECLI", "officecli"))
+    binary = "ofrt.exe" if os.name == "nt" else "ofrt"
+    parser.add_argument("--ofrt", default=os.getenv("OFRT_BINARY", str(ROOT.parent / "bin" / binary)))
     parser.add_argument("--out", type=Path, required=True)
     raise SystemExit(run(parser.parse_args()))

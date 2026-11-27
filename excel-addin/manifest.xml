@@ -4,10 +4,10 @@
            xsi:type="TaskPaneApp">
     <Id>68075990-492e-4ac7-b140-159a83833e57</Id>
     <Version>0.1.0.0</Version>
-    <ProviderName>OfficeRelay</ProviderName>
+    <ProviderName>OfficeRoutines</ProviderName>
     <DefaultLocale>en-US</DefaultLocale>
-    <DisplayName DefaultValue="OfficeRelay" />
-    <Description DefaultValue="Run OfficeRelay jobs against named tables in this Excel workbook." />
+    <DisplayName DefaultValue="OfficeRoutines" />
+    <Description DefaultValue="Run OfficeRoutines jobs against named tables in this Excel workbook." />
     <Hosts>
         <Host Name="Workbook" />
     </Hosts>

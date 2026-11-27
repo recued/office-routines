@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"officerelay/internal/ooxml"
+	"officeroutines/internal/ooxml"
 )
 
 func wordColumns(table *ooxml.Table, names ...string) ([]int, error) {

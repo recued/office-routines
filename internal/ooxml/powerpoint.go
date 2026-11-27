@@ -5,11 +5,14 @@ import (
 	"encoding/xml"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
 const drawingNS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 const presentationNS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+const presentationPart = "ppt/presentation.xml"
+const officeRelationshipNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 type PowerPoint struct {
 	Slides []Slide
@@ -28,6 +31,7 @@ type Chart struct {
 	Title      string
 	Series     []Series
 	components []string
+	part       string
 }
 
 type Series struct {
@@ -53,24 +57,12 @@ func ReadPowerPoint(path string) (PowerPoint, error) {
 		return result, err
 	}
 	defer doc.file.Close()
-	const presentation = "ppt/presentation.xml"
-	var meta struct {
-		Slides []struct {
-			Ref string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
-		} `xml:"sldIdLst>sldId"`
-	}
-	if err := doc.decode(presentation, &meta); err != nil {
-		return result, err
-	}
-	links, err := doc.relationships(presentation)
+	slides, err := doc.presentationSlides()
 	if err != nil {
 		return result, err
 	}
-	for i, item := range meta.Slides {
-		part, err := links.target(item.Ref)
-		if err != nil {
-			return result, err
-		}
+	for i, reference := range slides {
+		part := reference.part
 		var slide Slide
 		if err := doc.decode(part, &slide); err != nil {
 			return result, err
@@ -88,7 +80,7 @@ func ReadPowerPoint(path string) (PowerPoint, error) {
 			if err != nil {
 				return result, err
 			}
-			chart := Chart{Slide: i + 1, ID: frame.Properties.ID, Name: frame.Properties.Name}
+			chart := Chart{Slide: i + 1, ID: frame.Properties.ID, Name: frame.Properties.Name, part: chartPart}
 			if err := doc.readChart(chartPart, &chart); err != nil {
 				return result, err
 			}
@@ -96,6 +88,41 @@ func ReadPowerPoint(path string) (PowerPoint, error) {
 		}
 	}
 	return result, nil
+}
+
+type slideReference struct {
+	id   uint32
+	rel  string
+	part string
+}
+
+func (reference *slideReference) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {
+	id, _ := strconv.ParseUint(attribute(start, "", "id"), 10, 32)
+	reference.id = uint32(id)
+	reference.rel = attribute(start, officeRelationshipNS, "id")
+	return decoder.Skip()
+}
+
+func (doc *document) presentationSlides() ([]slideReference, error) {
+	var metadata struct {
+		XMLName xml.Name         `xml:"http://schemas.openxmlformats.org/presentationml/2006/main presentation"`
+		Slides  []slideReference `xml:"sldIdLst>sldId"`
+	}
+	if err := doc.decode(presentationPart, &metadata); err != nil {
+		return nil, err
+	}
+	links, err := doc.relationships(presentationPart)
+	if err != nil {
+		return nil, err
+	}
+	for i := range metadata.Slides {
+		part, err := links.target(metadata.Slides[i].rel)
+		if err != nil {
+			return nil, err
+		}
+		metadata.Slides[i].part = part
+	}
+	return metadata.Slides, nil
 }
 
 func (slide *Slide) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {

@@ -1,105 +1,125 @@
-# OfficeRelay
+# OfficeRoutines
 
-OfficeRelay is an independent, MIT-licensed Go companion for repeatable jobs
-that combine several data sources and produce editable Office files. It uses
-an installed OfficeCLI for compatible commands and template edits. The
-[optional Excel add-in](docs/live-excel.md) connects open workbooks to the
-same pipeline jobs.
+Record edits in Excel, Word, or PowerPoint and replay them on the next batch
+of files. Run a recipe from the terminal, the Office add-in, or an AI agent.
+OfficeRoutines works with your existing OfficeCLI installation.
 
-## Build and use the wrapper
+[Install](#install-and-check-your-setup) · [Try an example](#apply-the-weekly-sales-review-to-two-workbooks) · [Use with Recued](#use-officeroutines-with-recued) · [Remote MCP](#remote-mcp)
 
-Building from source requires Go 1.26 or later.
+## Install and check your setup
 
-```sh
-go build -o bin/officerelay ./cmd/officerelay
-./bin/officerelay --version
-./bin/officerelay get report.xlsx /Sheet1 --json
-```
+Choose the package for your computer or build the CLI from source. The
+Office add-in and desktop setup are in preview. Start with the CLI and
+MCP for saved-file jobs and recipe replay.
+[Apple Silicon Mac](docs/macos-release.md) · [Linux and Windows](docs/portable-install.md) · [Build from source](docs/getting-started.md#build-the-cli-from-source)
 
-OfficeRelay passes ordinary OfficeCLI commands through to the installed
-`officecli`. Set `OFFICERELAY_OFFICECLI` to use a specific executable. The
-wrapper installs alongside OfficeCLI. Local data pipelines can read and
-write their results directly. This repository's MIT license covers
-OfficeRelay's own code and fixtures.
-
-## Run a saved job
-
-Use a saved job file and set its input directory and new output path. Each
-source declares the column headers it needs. CSV and saved XLSX worksheets
-are supported.
+Once `ofrt` is on your PATH, check the build and the OfficeCLI executable
+it found.
 
 ```sh
-./bin/officerelay job run --inputs ./week-2 --output ./outstanding.xlsx benchmarks/jobs/compare-exports.json
-./bin/officerelay job run --inputs ./inventory --output ./combined-results benchmarks/jobs/combine-files.json
-./bin/officerelay job run --inputs ./billing --output ./invoices benchmarks/jobs/generate-invoices.json
-./bin/officerelay job run --inputs ./month-end --output ./updated-report benchmarks/jobs/refresh-report.json
+ofrt job version
+ofrt job doctor
 ```
 
-- [Compare exports](benchmarks/jobs/compare-exports.json) joins an order
-  master with multiple shipment files and writes an editable XLSX.
-- [Combine files](docs/pipelines.md) composes typed table operations over
-  saved XLSX sources and folders of CSVs. It can save several checked
-  workbooks and split files from the same loaded tables. It can also update
-  a named table in a copy of an existing workbook.
-- [Generate invoices](benchmarks/jobs/generate-invoices.json) fills the
-  `{{invoice_id}}`, `{{customer}}`, `{{date}}`, and `{{total}}` fields
-  in a Word template. It adds line items to a captioned table with a header
-  row and creates an Excel register. Use whole cents for unit prices and
-  ISO date text for the issued date. Common invoice IDs become filenames.
-  Other IDs receive deterministic portable names.
-- [Refresh a report](benchmarks/jobs/refresh-report.json) sets a Word
-  bookmark, updates a captioned Word table by row key, and refreshes a series
-  in a named PowerPoint chart. The existing rows and chart categories
-  identify the source keys to update.
+## Already use OfficeCLI?
 
-Relative input paths use the job file's directory or the supplied input
-directory. XLSX input reads saved worksheet values. Comparison publishes a
-single checked file. Pipelines, invoice jobs, and report jobs publish a new
-directory after checking the complete set. Create the destination's parent
-directory first.
+Use `ofrt` with the same arguments you pass to OfficeCLI. It forwards the
+command to your installed executable. [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI)
 
-## Run jobs from a local MCP client
-
-Start OfficeRelay as a stdio MCP server with `officerelay job mcp`. For a
-client that uses `mcpServers`, configure the two servers side by side.
-
-```json
-{
-  "mcpServers": {
-    "officerelay": {
-      "command": "/path/to/officerelay",
-      "args": ["job", "mcp"],
-      "env": {"OFFICERELAY_OFFICECLI": "/path/to/officecli"}
-    },
-    "officecli": {"command": "/path/to/officecli", "args": ["mcp"]}
-  }
-}
+```sh
+ofrt get report.xlsx /Sheet1/A1 --json
 ```
 
-Call `officerelay_run_job` with the `job_path` and optionally with
-`input_directory`, `output_path`, and `fresh`. It returns the same verified
-receipt as `job run`. Use a new output path per run. The MCP process runs one
-job at a time under the local account that starts it.
+Existing scripts can keep calling `officecli` with an optional drop-in
+alias. [Set up the alias](docs/getting-started.md#keep-an-existing-scripts-command-name)
 
-For live tables, give `job mcp` the connection file produced by `job serve`
-using `--excel`. The same flag enables live tables in `job run`.
+### Apply the weekly sales review to two workbooks
 
-The MCP process retains parsed projections of small saved inputs in a 16 MiB
-RAM cache. It checks the file contents before replaying a projection with
-matching headers, worksheet, and named table. Source snapshots and cached
-projections are individually limited to 2 MiB. Larger inputs use the normal
-reader. Set `--cache-bytes 0` to disable the cache or pass `fresh: true` in a
-tool call to parse the inputs again. Standalone `job run` starts with a fresh
-reader every time.
+The `weekly-review` recipe finds North and South by branch name, even
+when their rows move between exports. Run the sample setup to create the
+two workbooks and import the recipe, then apply it to both.
+[Prepare the weekly sales example](docs/getting-started.md#replay-the-weekly-sales-example)
 
-Job receipts count `saved_snapshots` captured for cache version checks,
-`source_reads` parsed, and `cache_hits` replayed. Jobs read saved workbook
-values. Use `officecli save workbook.xlsx` to flush resident edits before a
-saved-file job reads them.
+```sh
+ofrt job apply --recipes office-example/recipes \
+  --output office-example/checked-sales weekly-review \
+  office-example/week-1.xlsx office-example/week-2.xlsx
+```
 
-## Implementation and measurements
+The two verified copies in `office-example/checked-sales` show North and
+South as **Reviewed**. The receipt reports the output files and the number
+of cells checked. This command runs with Office closed.
 
-The [implementation tasks](TASKS.md) define the initial release and the
-requirements for saved files, live Excel, and qualification. The
-[benchmark guide](benchmarks/README.md) describes the tasks and how to run
-the OfficeCLI baselines.
+### One apply call for a known recipe
+
+An agent that knows the recipe name and file paths can apply it in one
+tool call, including verification. In these examples, the recipe route
+used one discovery call and one apply call through Recued with Qwen 3.7
+Plus. Both routes produced the same verified cell values under the
+workload's instructions.
+
+| Weekly review | Individual OfficeCLI calls | Recipe tool calls with discovery | OfficeCLI tokens | Recipe tokens | Tokens saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One workbook, two edits | 4 | 2 | 154,052 | 97,831 | 36.5% |
+| Two workbooks, six edits | 10 | 2 | 324,164 | 98,393 | 69.6% |
+
+The two-workbook review took **4 model requests** with the recipe and
+**13** with individual OfficeCLI commands. Each row compares one verified
+run per route, with earlier attempts reported separately. The baseline
+uses one OfficeCLI command per edit. OfficeCLI also supports batch commands.
+The token totals include cached input.
+[Workloads and measurement details](benchmarks/README.md#weekly-sales-review-with-an-ai-agent) · [Benchmark receipts](benchmarks/fixtures/weekly-review-measurements.json)
+
+## Record and replay edits
+
+Open the OfficeRoutines pane and record changes to a named Excel table
+or to named text fields in Word or PowerPoint. Save the edits as a recipe,
+then preview how it will apply to another document.
+[Record in Excel](docs/live-excel.md#record-and-replay-edits) · [Record in Word and PowerPoint](docs/live-documents.md#record-and-replay-named-text)
+
+## Repeat a job with new data
+
+| Task | Where to start |
+| --- | --- |
+| Refresh an Excel report from a new export or fill a report template | [Reports and templates](docs/macos-release.md#refresh-a-report-or-create-one-from-a-template) |
+| Highlight amounts that need review across sheets or workbooks | [Compare amounts](docs/macos-release.md#compare-two-amount-columns) |
+| Fill Word templates, generate slides, or refresh a PowerPoint chart | [Word and PowerPoint jobs](docs/live-documents.md#fill-a-word-template-or-populate-a-deck) |
+| Join, group, and transform data from CSV and XLSX files | [Saved data pipelines](docs/pipelines.md) |
+
+The benchmarks include a finance dashboard built from three sheets and
+an update to a large styled workbook.
+[OfficeCLI user workflows](benchmarks/README.md#workflows-reported-by-officecli-users)
+
+## Use OfficeRoutines with Recued
+
+We built OfficeRoutines for Recued, a self-hosted gateway for choosing
+which files, accounts, and tools your AI can use. Ask Recued to run the
+weekly sales review in Chat. It can find the recipe by description, ask
+you to approve the write, and record the result in your run history.
+
+[Explore Recued](https://recued.com/) · [Install Recued](https://recued.com/get-started) · [Recued on GitHub](https://github.com/recued/recued) · [Connect OfficeRoutines to Recued](docs/mcp.md#connect-to-recued)
+
+## Connect another MCP client
+
+Connect any client that supports MCP over stdio. Set its command to
+`ofrt` and its arguments to `job` and `mcp`. It can discover recipes,
+apply them, and recover a stored run outcome.
+[Local MCP setup](docs/mcp.md#connect-to-another-local-mcp-client)
+
+## Remote MCP
+
+An agent on another computer can run jobs against allowed folders or
+apply a recipe to an open Office document. Start OfficeRoutines' HTTPS
+listener on the computer with the files. For live edits, keep the
+document's OfficeRoutines pane connected there.
+
+Recued 26.11.26 supports local stdio and HTTPS with a certificate trusted
+by the Recued server. Private HTTPS setup-file import requires a newer
+Recued build with **Import MCP setup file** in **Connections**. The setup
+file supplies the URL, bearer token, and private CA certificate.
+[Set up remote MCP](docs/mcp.md#connect-a-remote-mcp-client)
+
+OfficeRoutines is released under the [MIT license](LICENSE).
+[Benchmarks](benchmarks/README.md) describe the OfficeCLI comparisons and
+the saved-file and live Office qualification.
+[Changelog](CHANGELOG.md) · [Report a security issue](SECURITY.md)

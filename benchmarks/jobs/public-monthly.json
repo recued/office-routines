@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [{
+    "name": "months",
+    "columns": [
+      {"name": "month", "type": "text"},
+      {"name": "item_id", "type": "text"},
+      {"name": "quantity", "type": "integer"}
+    ],
+    "files": [{"path": ".", "glob": "month-*.xlsx", "sheet": "Quantities"}]
+  }],
+  "steps": [{
+    "name": "quantities",
+    "op": "group",
+    "input": "months",
+    "by": ["month", "item_id"],
+    "totals": [{"name": "quantity", "op": "sum", "column": "quantity"}]
+  }],
+  "outputs": [{"table": "quantities", "file": "monthly-quantities.xlsx"}]
+}

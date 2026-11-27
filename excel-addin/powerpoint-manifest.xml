@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xsi:type="TaskPaneApp">
+    <Id>be59a759-cc73-4a3f-b603-2bf041c471c5</Id>
+    <Version>0.1.0.0</Version>
+    <ProviderName>OfficeRoutines</ProviderName>
+    <DefaultLocale>en-US</DefaultLocale>
+    <DisplayName DefaultValue="OfficeRoutines" />
+    <Description DefaultValue="Populate decks, refresh charts, and replay named text edits." />
+    <Hosts><Host Name="Presentation" /></Hosts>
+    <Requirements><Sets DefaultMinVersion="1.4"><Set Name="PowerPointApi" /></Sets></Requirements>
+    <DefaultSettings><SourceLocation DefaultValue="https://localhost:8765/pane.html" /></DefaultSettings>
+    <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>

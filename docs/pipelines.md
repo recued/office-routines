@@ -1,37 +1,28 @@
 # Saved data pipelines
 
-A pipeline combines tables from saved files and produces editable workbook
-or CSV outputs. Save the input mappings, steps, and output names in one JSON
-job. Use the same job with the next batch of files.
+A pipeline reads tables from saved files, transforms the data, and writes
+workbooks or CSVs. A JSON job defines the sources, steps, and outputs. Run
+the same job with each new batch of inputs.
 
 ```sh
-./bin/officerelay job run --inputs ./week-2 --output ./results benchmarks/jobs/combine-files.json
+./bin/ofrt job run --inputs ./week-2 --output ./results benchmarks/jobs/combine-files.json
 ```
 
-[The example job](../benchmarks/jobs/combine-files.json) joins a named Excel
-catalog with a folder of CSV exports and a second CSV layout. It keeps the
-latest transaction for each ID, finds unknown SKUs, sums known shipments by
-branch, and saves a summary workbook and separate branch files.
+The example joins a named Excel catalog with two CSV layouts. It keeps
+the latest transaction for each ID, finds unknown SKUs, and sums known
+shipments by branch. It writes a summary workbook and separate branch
+files. [Example job](../benchmarks/jobs/combine-files.json)
 
 ## Sources and types
 
-A source declares column names and types. Each entry in `files` supplies a
-file path or a folder path with a filename `glob`. Files from a folder are
-loaded in filename order. Use `columns` to map the declared names to the
-headers in that file. An Excel source can name a `sheet` or a `table`. A
-named table can move to a different range while the job keeps the same
-selection. Its totals row is excluded.
+1. Declare the source's column names and types.
+2. Add entries under `files`. An entry can point to a file or to a folder
+   with a filename `glob`. Folder entries read files in filename order.
+3. In each entry, use `columns` to match the declared names to the file's
+   headers.
 
-Add `"provenance":{"file":"source_file","sheet":"source_sheet","table":"source_table","row":"source_row"}`
-to a source to include those coordinates in its rows. The names on the right
-become output columns. A `workbook` field records the connection name for
-live input. Saved file paths use `/` separators and are relative to the input
-directory when the resolved file is inside it. Rows are one-based with the
-header included. Saved Excel rows use worksheet coordinates, CSV rows count
-records, and live rows count from their table header. Unavailable fields are
-null. Provenance travels with each row through filters and deduplication, and
-joins apply the usual right-column prefix. A grouped result can include these
-columns as grouping keys.
+For Excel, select a `sheet` or a named `table`. A table can change
+location between runs. The job reads its data rows and skips the totals row.
 
 | Type | Input and export |
 | --- | --- |
@@ -41,10 +32,38 @@ columns as grouping keys.
 | `date` | ISO date text or whole Excel date serials using the workbook's date system. Exports use ISO dates. |
 | `boolean` | True/false or 1/0. Excel exports use boolean cells. |
 
-Use `nullable` to treat a blank source field as null. Excel outputs store
-amounts as formatted numeric cells when the scaled number fits 15 digits
-and as exact text for larger scaled values. CSV writes fixed-scale decimal
-text. The companion reopens each result to check its saved values.
+Use `nullable` to treat blanks as null. Excel exports write decimals as
+formatted numbers when the scaled value fits 15 digits. Larger values
+use exact text. CSV exports write fixed-scale decimal text.
+OfficeRoutines reopens each result to check the saved values.
+
+### Track where rows came from
+
+Add a `provenance` mapping to the source. The mapping values become
+column names.
+
+```json
+{
+  "provenance": {
+    "file": "source_file",
+    "sheet": "source_sheet",
+    "table": "source_table",
+    "row": "source_row"
+  }
+}
+```
+
+- Saved paths use `/` separators. A file inside the input directory gets
+  a path relative to that directory.
+- Row numbers start at one and include the header. Saved Excel rows use
+  worksheet coordinates. CSV rows count records. Live rows count from the
+  table header.
+- For live input, use `workbook` to include the connection name.
+  Unavailable fields are null.
+
+Filters and deduplication carry these fields through. Joins use the
+right-column prefix for provenance fields from the right table. To keep
+a provenance field in a grouped result, include it in the grouping keys.
 
 ## Steps
 
@@ -69,17 +88,27 @@ named result.
   An empty `by` produces a grand total. Sums are exact and use the declared
   scale. A total outside the 64-bit range stops the job.
 
-Use `outputs` to save a named table to a `file` ending in `.xlsx` or `.csv`.
-A split output specifies `folder`, `format`, and `split_by` columns. Its
-`groups.json` maps group keys to files and row counts. All output paths are
-new. Relative source paths start at the job file's directory or `--inputs`.
+### Write the results
+
+In `outputs`, choose a named table and a new output path.
+
+| Format | Settings |
+| --- | --- |
+| One workbook or CSV | Use a `file` ending in `.xlsx` or `.csv`. |
+| One file per group | Set `folder`, `format`, and the `split_by` columns. The resulting `groups.json` maps group keys to files and row counts. |
+
+Relative source paths start at the job file's directory or the supplied
+`--inputs` path.
 
 ## Update a table in a saved workbook
 
-Use an `update` output to put combined data into a named table in a copy of
-an existing workbook. Identify the result keys and map the other result
-columns to the target headers. The table can move or reorder its columns
-between runs. Each result key must match exactly one existing table row.
+Use an `update` output to write to a named table in a copy of a workbook.
+The table can move or reorder its columns between runs.
+
+### Update existing rows by key
+
+Choose the result keys and map the result columns to the target table's
+headers. Each result key must match exactly one row.
 
 ```json
 {
@@ -94,13 +123,30 @@ between runs. Each result key must match exactly one existing table row.
 }
 ```
 
-Add `sheet` inside `update` to require a specific worksheet. Keys identify
-rows. The other result columns supply values, and a null clears a cell.
-Formula cells and duplicate or missing matches cause the job to fail before
-the results directory is published. OfficeCLI applies one batch to the copy.
-OfficeRelay reopens it to check the matched rows, typed values, cell styles,
-and table location. The batch accepts up to 20,000 result cells and 8 MiB of
-serialized result rows. Dates use ISO text and large exact decimals use text.
+Add `sheet` inside `update` to require a specific worksheet. The mapped
+values supply the edits. A null clears a cell. Formula cells and
+duplicate or missing matches stop the job before publication.
+
+OfficeCLI applies one batch to the copy. OfficeRoutines reopens it to
+check the matched rows, typed values, styles, and table location. A batch
+accepts up to 20,000 result cells and 8 MiB of serialized result rows.
+Dates use ISO text. Large exact decimals use text.
+
+### Fill a table with one row per record
+
+Set `fill: true` in an `update` target and omit `keys` to replace the
+table body with one row per result record. The named table in the master
+provides the column names, cell styles, calculated columns, and totals.
+The affected table area uses the same 20,000-cell limit. This applies to
+saved XLSX copies.
+
+### Add images to cells
+
+Use `image_columns` inside `update` to write PNG or JPEG images as Excel cell
+values. Each listed column is a non-key text column containing a path relative
+to the input directory. The job stages the images within its scratch budget.
+It follows the saved cell's image references and checks the embedded bytes and
+cell style before publishing the new workbook. [Inspection job](../benchmarks/jobs/inspection-photos.json)
 
 ## Storage and repeat runs
 
@@ -110,20 +156,23 @@ them. Named tables on the same sheet share that scan. Large XLSX shared
 string tables use a disk-backed index. Small files in an MCP session can
 reuse cached projections after checking one content snapshot per file.
 
-The `storage` block can choose `auto`, `memory`, or `disk`. Set
-`memory_bytes` for the initial SQLite page budget and `disk_bytes` for
-the temporary workspace. The defaults are 64 MiB and 512 MiB. In `auto`, a
-full page budget moves the existing tables to disk. Sorts and temporary
-query tables can use disk in any mode. SQLite has a separate allocation
-limit that includes a 16 MiB reserve over the page budget. In disk mode,
-it uses at most 8 MiB of page cache in that calculation. The memory page
-budget accepts up to 1 GiB.
+The `storage` block supports `auto`, `memory`, and `disk`. In `auto`,
+the job moves its existing tables to disk when it fills the page budget.
+Sorts and temporary query tables can use disk in any mode.
 
-The disk budget covers the temporary database, sort files, shared strings,
-and live snapshots together. CSV records and XLSX row data have a 4 MiB
-record limit. XLSX results stream into the final archive and split indexes
-stream one entry at a time. Published output files occupy their own space.
-The companion removes the temporary workspace before publishing.
+| Budget | Default | Covers |
+| --- | ---: | --- |
+| `memory_bytes` | 64 MiB | Initial SQLite page budget, up to 1 GiB. |
+| `disk_bytes` | 512 MiB | Temporary database, sort files, shared strings, and live snapshots. |
+
+SQLite has a separate allocation limit that adds a 16 MiB reserve to
+the page budget. In disk mode, it counts at most 8 MiB of page cache
+in that limit.
+
+CSV records and XLSX rows have a 4 MiB record limit. The job streams XLSX
+results into the final archive and split indexes one entry at a time.
+Published files use separate space. The companion removes the temporary
+workspace before publishing.
 
 Receipts report `source_reads`, `worksheet_reads`, `scratch_peak_bytes`,
 and `sqlite_memory_limit_bytes`. The SQLite limit covers its engine memory.

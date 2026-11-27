@@ -125,7 +125,7 @@ def docx_table(path, caption):
     return matches[0]
 
 
-def pptx_chart(path, name):
+def pptx_chart(path, name, include_part=False):
     with ZipFile(path) as package:
         presentation = "ppt/presentation.xml"
         relationship_id = f"{{{NS['r']}}}id"
@@ -138,7 +138,8 @@ def pptx_chart(path, name):
                 chart_ref = frame.find(".//c:chart", NS)
                 if properties.get("name") != name or chart_ref is None:
                     continue
-                chart = xml(package, related_part(package, slide_part, chart_ref.attrib[relationship_id]))
+                chart_part = related_part(package, slide_part, chart_ref.attrib[relationship_id])
+                chart = xml(package, chart_part)
                 series = chart.find(".//c:ser", NS)
                 matches.append({
                     "target": f"/slide[{i}]/chart[@id={properties.attrib['id']}]",
@@ -147,6 +148,8 @@ def pptx_chart(path, name):
                     "values": [int(p.text) for p in series.findall("c:val//c:pt/c:v", NS)],
                     "slide_text": texts(slide, ".//a:t"),
                 })
+                if include_part:
+                    matches[-1]["part"] = chart_part
     if len(matches) != 1:
         raise ValueError(f"{path.name}: expected one chart named {name!r}")
     return matches[0]

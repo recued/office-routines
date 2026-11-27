@@ -1,4 +1,14 @@
-type Cell = string | number | boolean | null;
+export type Cell = string | number | boolean | null;
+export type RecordedCell = Cell | { formula: string };
+export type DateSystem = 1900 | 1904;
+
+export interface RecordedTable {
+    id: string;
+    name: string;
+    headers: string[];
+    rows: RecordedCell[][];
+    dateSystem: DateSystem;
+}
 
 export interface Batch {
     table: string;
@@ -15,6 +25,9 @@ export interface Patch {
     headers: string[];
     keys: string[];
     rows: Cell[][];
+    mask?: boolean[][];
+    preview?: boolean;
+    recipe_date_system?: DateSystem | 0;
 }
 
 interface TableInfo {
@@ -77,6 +90,28 @@ function excelValue(value: Cell): Excel.CellValue {
 function keyOf(values: Cell[]): string | undefined {
     if (values.some((value) => value === null || value === '')) return undefined;
     return JSON.stringify(values);
+}
+
+function dateProbe(book: Excel.Workbook) {
+    const output = book.functions.date(2000, 1, 1);
+    output.load('value');
+    return output;
+}
+
+function dateSystem(value: number): DateSystem {
+    if (value === 36526) return 1900;
+    if (value === 35064) return 1904;
+    throw new Error('OfficeRoutines could not identify this workbook’s Excel date system.');
+}
+
+function checkLegacyDate(value: Cell, format: unknown) {
+    if (typeof value !== 'number') return;
+    if (typeof format !== 'string') throw new Error('OfficeRoutines could not verify the target cell’s number format.');
+    const code = format.toLowerCase();
+    const tokens = code.replace(/"[^"]*"|\\.|[_*].|\[[^\]]*\]/g, '');
+    if (/[ymdhs]/.test(tokens) || code.includes('[$-f800]') || code.includes('[$-f400]')) {
+        throw new Error('Record the recipe again or confirm and set its date_system before replaying numeric dates.');
+    }
 }
 
 export class WorkbookAdapter {
@@ -146,7 +181,84 @@ export class WorkbookAdapter {
         return { revision: start, office_syncs: syncs };
     }
 
-    async patch(patch: Patch, expectedRevision: number) {
+    async recordTable(name: string): Promise<RecordedTable> {
+        const revision = this.revision;
+        const encoder = new TextEncoder();
+        return Excel.run(async (context) => {
+            const sync = async () => { await context.sync(); this.requireRevision(revision); };
+            const book = context.workbook;
+            const table = book.tables.getItem(name);
+            const properties = tableProperties(table);
+            const originalDate = dateProbe(book);
+            await sync();
+            const info = describe(table, properties);
+            const width = info.headers.length;
+            if (!info.rows || info.rows * width > 10000) {
+                throw new Error('Choose a named table with up to 10,000 data cells.');
+            }
+            const rows: RecordedCell[][] = [];
+            let bytes = 0;
+            const take = Math.max(1, Math.floor(cellsPerRead / width));
+            for (let offset = 0; offset < info.rows; offset += take) {
+                const count = Math.min(take, info.rows - offset);
+                const firstRow = info.firstRow + offset;
+                const range = table.worksheet.getRangeByIndexes(firstRow, info.firstColumn, count, width);
+                range.load(['values', 'valueTypes', 'formulas']);
+                const formulas = range.getSpecialCellsOrNullObject('Formulas');
+                await sync();
+                const formulaCells = new Set<number>();
+                if (!formulas.isNullObject) {
+                    formulas.areas.load('items/rowIndex,items/columnIndex,items/rowCount,items/columnCount');
+                    await sync();
+                    for (const area of formulas.areas.items) {
+                        for (let y = area.rowIndex; y < area.rowIndex + area.rowCount; y++) {
+                            for (let x = area.columnIndex; x < area.columnIndex + area.columnCount; x++) {
+                                formulaCells.add((y - firstRow) * width + x - info.firstColumn);
+                            }
+                        }
+                    }
+                }
+                if (range.values.length !== count || range.values.some((row) => row.length !== width)) {
+                    throw new Error('Excel returned an incomplete recording range.');
+                }
+                for (const [row, fields] of range.values.entries()) {
+                    const values = fields.map((value, column) => formulaCells.has(row * width + column) ?
+                        { formula: String(range.formulas[row][column]) } :
+                        cellValue(value, range.valueTypes[row][column], offset + row + 1, info.headers[column]));
+                    bytes += encoder.encode(JSON.stringify(values)).length;
+                    if (bytes > 2 * 1024 * 1024) throw new Error('The recording table exceeds 2 MiB.');
+                    rows.push(values);
+                }
+            }
+            const current = tableProperties(table);
+            const currentDate = dateProbe(book);
+            await sync();
+            stableTable(info, describe(table, current));
+            const system = dateSystem(originalDate.value);
+            if (dateSystem(currentDate.value) !== system) throw new Error('The workbook date system changed during the recording.');
+            return { id: info.id, name, headers: info.headers, rows, dateSystem: system };
+        });
+    }
+
+    async tablesForRecording(): Promise<string[]> {
+        return Excel.run(async (context) => {
+            const tables = context.workbook.tables;
+            tables.load('items/name');
+            await context.sync();
+            return tables.items.map((table) => table.name);
+        });
+    }
+
+    async headersForRecording(name: string): Promise<string[]> {
+        return Excel.run(async (context) => {
+            const table = context.workbook.tables.getItem(name);
+            const properties = tableProperties(table);
+            await context.sync();
+            return describe(table, properties).headers;
+        });
+    }
+
+    async patch(patch: Patch, expectedRevision: number, checkWorkbook?: () => Promise<void>) {
         this.requireRevision(expectedRevision);
         if (!Office.context.requirements.isSetSupported('ExcelApi', '1.16')) {
             throw new Error('Typed table updates require ExcelApi 1.16.');
@@ -172,6 +284,14 @@ export class WorkbookAdapter {
                 const positions = patch.headers.map((header) => before.headers.indexOf(header));
                 const keys = patch.keys.map((key) => patch.headers.indexOf(key));
                 if (positions.includes(-1) || keys.includes(-1)) throw new Error('A live output column is missing from the target table.');
+                const recipeDate = patch.recipe_date_system;
+                const hasNumbers = recipeDate !== undefined && patch.rows.some((row) => row.some((value) => typeof value === 'number'));
+                const legacyNumbers = hasNumbers && recipeDate === 0;
+                const checkDate = (result?: Excel.FunctionResult<number>) => {
+                    if (!result) return;
+                    const target = dateSystem(result.value);
+                    if (target !== recipeDate) throw new Error(`Numeric recipe values require the source date system ${recipeDate}, and the target uses ${target}.`);
+                };
                 if (before.rows * keys.length > 100000) throw new Error('The live table exceeds the key scan budget.');
                 const sheet = table.worksheet;
                 const keyRanges = keys.map((key) => {
@@ -189,43 +309,58 @@ export class WorkbookAdapter {
                     if (lookup.has(key)) throw new Error('The live target has duplicate keys.');
                     lookup.set(key, row);
                 }
-                const updates = new Map<number, { row: Cell[]; key: string }>();
-                for (const row of patch.rows) {
+                const updates = new Map<number, { row: Cell[]; key: string; input: number }>();
+                for (const [input, row] of patch.rows.entries()) {
                     if (row.length !== width) throw new Error('The patch row width differs from the headers.');
                     const key = keyOf(keys.map((index) => row[index]));
                     const index = key === undefined ? undefined : lookup.get(key);
                     if (index === undefined || key === undefined) throw new Error('A patch key is missing from the live target.');
                     if (updates.has(index)) throw new Error('The live output contains duplicate keys.');
-                    updates.set(index, { row, key });
+                    updates.set(index, { row, key, input });
                 }
                 const order = Array.from(updates.keys()).sort((a, b) => a - b);
                 const changes: Update[] = [];
                 for (let column = 0; column < width; column++) {
                     if (keys.includes(column)) continue;
-                    for (let start = 0, end: number; start < order.length; start = end) {
+                    const selected = patch.mask ? order.filter((row) => patch.mask![updates.get(row)!.input][column]) : order;
+                    for (let start = 0, end: number; start < selected.length; start = end) {
                         end = start + 1;
-                        while (end < order.length && order[end] === order[end - 1] + 1) end++;
-                        const values = order.slice(start, end).map((index) => [updates.get(index)!.row[column]]);
-                        const range = sheet.getRangeByIndexes(before.firstRow + order[start], before.firstColumn + positions[column], values.length, 1);
+                        while (end < selected.length && selected[end] === selected[end - 1] + 1) end++;
+                        const values = selected.slice(start, end).map((index) => [updates.get(index)!.row[column]]);
+                        const range = sheet.getRangeByIndexes(before.firstRow + selected[start], before.firstColumn + positions[column], values.length, 1);
                         const formulas = range.getSpecialCellsOrNullObject('Formulas');
                         changes.push({ range, formulas, want: values, typed: values.map((row) => row.map(excelValue)) });
                         cells += values.length;
                     }
                 }
                 const current = tableProperties(table);
-                for (const range of keyRanges) range.load(['values', 'valueTypes']);
+                for (const range of keyRanges) range.load(legacyNumbers ? ['values', 'valueTypes', 'numberFormat'] : ['values', 'valueTypes']);
+                if (legacyNumbers) for (const { range } of changes) range.load('numberFormat');
+                const targetDate = hasNumbers && recipeDate ? dateProbe(book) : undefined;
                 await sync();
                 stableTable(before, describe(table, current));
+                checkDate(targetDate);
                 for (const [index, entry] of updates) {
                     if (targetKey(index) !== entry.key) throw new Error('A live target key moved during the update.');
+                    if (legacyNumbers) keys.forEach((key, column) => checkLegacyDate(entry.row[key], keyRanges[column].numberFormat[index][0]));
+                }
+                if (legacyNumbers) {
+                    for (const { range, want } of changes) want.forEach(([value], row) => checkLegacyDate(value, range.numberFormat[row][0]));
                 }
                 if (changes.some(({ formulas }) => !formulas.isNullObject)) throw new Error('The live output would replace a formula.');
 
+                if (checkWorkbook) {
+                    await checkWorkbook();
+                    this.requireRevision(expectedRevision);
+                }
+                if (changes.length === 0) throw new Error('The live patch contains no value updates.');
+                if (patch.preview) return;
                 attempted = true;
                 for (const change of changes) change.range.valuesAsJson = change.typed;
                 syncs++;
                 await context.sync();
                 const verified = tableProperties(table);
+                const verifiedDate = targetDate ? dateProbe(book) : undefined;
                 for (const range of keyRanges) range.load(['values', 'valueTypes']);
                 for (const change of changes) {
                     change.range.load(['values', 'valueTypes']);
@@ -233,7 +368,9 @@ export class WorkbookAdapter {
                 }
                 syncs++;
                 await context.sync();
+                await checkWorkbook?.();
                 stableTable(before, describe(table, verified));
+                checkDate(verifiedDate);
                 for (const [index, entry] of updates) {
                     if (targetKey(index) !== entry.key) throw new Error('Readback found a different live target key.');
                 }

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "description": "Weekly sales sign-off. Mark the North and South branch rows Reviewed in the Sales table.",
+  "table": "Sales",
+  "key": "Branch",
+  "changes": [
+    {"row": "North", "column": "Review", "value": "Reviewed"},
+    {"row": "South", "column": "Review", "value": "Reviewed"}
+  ]
+}

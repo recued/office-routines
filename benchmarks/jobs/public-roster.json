@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [{
+    "name": "roster",
+    "columns": [{"name": "standing", "type": "text"}],
+    "files": [{"path": "CS161_Class_Roster.xlsx", "sheet": "Sheet1", "columns": {"standing": "Academic Standing"}}]
+  }],
+  "steps": [
+    {"name": "seniors", "op": "filter", "input": "roster", "where": [{"column": "standing", "test": "eq", "value": "Senior"}]},
+    {"name": "total_count", "op": "group", "input": "roster", "totals": [{"name": "students", "op": "count"}]},
+    {"name": "senior_count", "op": "group", "input": "seniors", "totals": [{"name": "students", "op": "count"}]}
+  ],
+  "outputs": [
+    {"table": "total_count", "file": "total-students.xlsx"},
+    {"table": "senior_count", "file": "senior-students.xlsx"}
+  ]
+}

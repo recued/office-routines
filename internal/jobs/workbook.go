@@ -9,9 +9,9 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"officerelay/internal/data"
-	"officerelay/internal/officecli"
-	"officerelay/internal/publish"
+	"officeroutines/internal/data"
+	"officeroutines/internal/officecli"
+	"officeroutines/internal/publish"
 )
 
 func writeWorkbook(ctx context.Context, client *officecli.Client, destination string, rows [][]any) error {
@@ -25,7 +25,7 @@ func writeWorkbook(ctx context.Context, client *officecli.Client, destination st
 	if len(rows) > 1_048_576 {
 		return fmt.Errorf("result contains more rows than one Excel worksheet")
 	}
-	dir, err := os.MkdirTemp(filepath.Dir(destination), ".officerelay-")
+	dir, err := os.MkdirTemp(filepath.Dir(destination), ".ofrt-")
 	if err != nil {
 		return err
 	}

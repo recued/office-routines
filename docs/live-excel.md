@@ -1,67 +1,259 @@
-# Run OfficeRelay jobs against open Excel tables
+# Run OfficeRoutines jobs against open Excel tables
 
-The optional task pane connects each workbook to the Go companion under an
-alias you choose. Live inputs require ExcelApi 1.9. Typed table updates use
-ExcelApi 1.16. Keep the add-in open in each workbook your job uses. The task
-pane uses the installed Excel host for reads, calculation values, and writes.
+Use the OfficeRoutines pane to read tables, record edits, or write to an
+open workbook. Open the pane in each workbook the job uses. The companion
+identifies workbooks by their full file path or an optional alias.
+
+Live reads require ExcelApi 1.9. Typed table updates require ExcelApi 1.16.
+The pane uses desktop Excel to read values, retrieve calculation results,
+and write changes.
 [Excel events](https://learn.microsoft.com/en-us/office/dev/add-ins/excel/excel-add-ins-events) · [Typed Excel cell values](https://learn.microsoft.com/en-us/office/dev/add-ins/excel/excel-data-types-concepts)
 
+[Connect the pane](#build-and-connect) · [Compare amounts or run reports](#workbook-jobs) · [Record and replay](#record-and-replay-edits)
+
 ## Build and connect
+
+The Mac package and Windows pilot can install the companion and test pane.
+[Mac setup](macos-release.md#set-up-a-controlled-pilot) · [Windows pilot](portable-install.md#windows-office-test-panes)
+
+To build from a source checkout, run these commands.
 
 ```sh
 npm --prefix excel-addin ci
 npm --prefix excel-addin run build
-go build -o bin/officerelay ./cmd/officerelay
+go build -o bin/ofrt ./cmd/ofrt
 ```
 
-Use a certificate for `localhost` trusted by the Excel host. For development,
-Microsoft's `npx office-addin-dev-certs install` command prints the certificate
-and key paths after you approve local certificate trust. Create a private
-directory for the connection file and start the companion with those paths.
+### Start the companion
+
+The companion uses HTTP on loopback by default. Choose a private location
+for its connection file.
+
+```sh
+./bin/ofrt job serve --addin ./excel-addin/dist --connection /private/path/office-connection.json
+```
+
+Use `http://localhost:8765/pane.html` in a test manifest for HTTP. The Mac
+setup app generates a matching manifest.
+
+For local HTTPS, use a certificate for `localhost` that Excel trusts.
+Microsoft's `npx office-addin-dev-certs install` prints the certificate
+and key paths after you approve trust. Start the companion with those
+paths and a private location for the connection file.
 [Microsoft development certificate instructions](https://learn.microsoft.com/en-us/graph/tutorials/office-addin)
 
 ```sh
-./bin/officerelay job serve --cert /path/to/localhost.crt --key /path/to/localhost.key \
-  --addin ./excel-addin/dist --connection /private/path/office-relay.json
+./bin/ofrt job serve --transport https --cert /path/to/localhost.crt --key /path/to/localhost.key \
+  --addin ./excel-addin/dist --connection /private/path/office-connection.json
 ```
 
-The manifest points to `https://localhost:8765/pane.html`. Use the matching
-`--port` and manifest URL if 8765 is in use. Sideload
-[manifest.xml](../excel-addin/manifest.xml) using Excel's development tools.
-On Mac, copy it into the Excel `wef` directory and restart Excel. On Windows,
-use the shared folder catalog or the development registration tools. Open
-the OfficeRelay pane in Excel, enter the displayed pairing code, and choose
-a unique alias such as `catalog` or `report`.
-[Mac sideloading](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) · [Windows testing catalog](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/create-a-network-shared-folder-catalog-for-task-pane-and-content-add-ins)
+### Connect Excel
 
-Use `--excel /private/path/office-relay.json` with `job run` or `job mcp`.
-`OFFICERELAY_EXCEL_CONNECTION` supplies the path for supervised processes.
-The connection file grants the local CLI and MCP process access to paired
-workbooks. The pairing code is for the task panes. The service listens on
-loopback and executes one Excel operation at a time across connected workbooks.
-It removes its connection file on a normal shutdown.
+1. Match the test manifest's transport and port to the companion. The
+   checked-in manifest points to `https://localhost:8765/pane.html`.
+   [Excel test manifest](../excel-addin/manifest.xml)
+2. On Mac, copy the test manifest into Excel's `wef` directory and restart
+   Excel. [Mac sideloading](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac)
+3. Open the OfficeRoutines pane in a workbook. Enter the companion's
+   pairing code and select **Connect**.
+
+### Use the connection from the CLI or MCP
+
+Pass `--excel /private/path/office-connection.json` to `job run` or
+`job mcp`. For a supervised process, set `OFRT_EXCEL_CONNECTION` to
+that path. The file grants access to the connected workbooks.
+[Live editing through MCP](mcp.md#use-a-connected-office-document)
+
+The companion listens on loopback and runs one Excel operation at a time
+across workbooks. It removes the connection file on a normal shutdown.
+On startup it can replace a stale file for the same origin.
+
+## Reconnect after a restart
+
+After enrollment, a workbook connects automatically when its pane opens.
+
+| Pane control | What it does |
+| --- | --- |
+| **Connection** | Shows the connection status. |
+| **Disconnect** | Pauses this workbook and remembers the choice when you reopen it. |
+| **Reconnect** | Connects using the saved enrollment. |
+| **Workbook** | Shows the ID and alias settings. An unsaved workbook has a temporary ID. |
+
+Keep the same transport, host, and port across restarts. Start the
+companion and open the workbook pane to resume.
+
+On Mac, the default enrollment file for port 8765 is
+`~/Library/Application Support/OfficeRoutines/excel-8765.enrollment`.
+The companion imports an existing `.enrollment` file beside the
+`--connection` file on its first startup. Use `--enrollment` to choose a
+different persistent location.
+
+To revoke enrollment, use **Forget Office enrollment** in the Mac app
+or run `job forget-excel --excel` with the owner's connection file.
+Use the new pairing code to connect the panes again.
+
+Excel controls pane activation. For unattended opening, use trusted workbooks
+with the OfficeRoutines pane configured to open with the file. The macOS test
+used copies of a workbook saved with the OfficeRoutines pane open. Saved-file
+jobs can run with Excel closed. [Managed workbook results](../benchmarks/README.md#managed-workbook-enrollment-on-macos)
+[Excel task pane activation](https://learn.microsoft.com/en-us/office/dev/add-ins/develop/automatically-open-a-task-pane-with-a-document)
+
+## Use a workbook alias
+
+In **Workbook**, enter an optional shortcut and select **Save alias**. Changes
+apply to the current connection when the workbook is connected. For aliases
+configured by the companion, pass `--workbooks workbooks.json` with a mapping
+to local workbook paths. Relative paths start at the JSON file's directory.
+
+```json
+{
+  "catalog": "inventory/catalog.xlsx",
+  "report": "reports/month-end.xlsx"
+}
+```
+
+A configured alias always refers to its saved path. Other open workbooks can
+connect using the same enrollment and their own paths. Use an alias when
+Excel provides only a remote URL.
+
+## Workbook jobs
+
+### Compare amounts
+
+Open **Jobs** in a connected Excel pane and choose **Compare amounts**.
+Select the data cells in one Excel column and choose **Use Excel selection**
+for the first or second list. A single cell sets the first data row. Selecting
+the entire column starts at row 2. **Column and file** lets you adjust the
+starting and ending rows. Choose a saved XLSX for a list in another workbook.
+
+**Compare amounts** counts occurrences of each exact signed amount at the selected
+decimal precision. Compare lists in the same currency. Blank cells are
+skipped. With two entries for an amount on one side and one on the other,
+all three cells are candidates for review. **Amount counts agree** describes
+the counts for the selected amounts.
+
+**Highlight in this workbook** marks amount cells from the current workbook.
+Use **Next marked row** to inspect the surrounding entries and **Clear review
+marks** to remove the comparison's formatting. Save in Excel to keep the
+marks. **Save highlighted copies** uses saved XLSX files and verifies that
+their amounts match the preview. **Export review list** writes an optional
+CSV with counts and candidate cell locations. The job accepts up to 10,000
+amount cells per list. Current-workbook selections can span up to 10,000 rows.
+
+Save the job and select the next month's XLSX sources to reuse it. The
+Mac app opens the same job in **Report jobs → Compare amounts**.
+
+### Fill a template or refresh a report
+
+Save the open report in Excel. In **Jobs**, choose **Fill template from
+data** or **Refresh report**, then select a CSV folder or an XLSX source
+and the destination table. Map the source columns, preview, and select
+**Create verified copy**. You can rerun the saved job with Excel closed.
+[Run a report job from the Mac app or CLI](macos-release.md#refresh-a-report-or-create-one-from-a-template)
+
+## Record and replay edits
+
+### Record one table
+
+1. In a connected workbook, open **Recipes → Record a table**. Choose the
+   table and a column with unique keys such as `SKU`.
+2. Select **Start recording**, make your edits, then select **Stop and
+   review**.
+3. Check the before and after values. To supply a value during replay,
+   give that change a parameter name. Add an optional description and save
+   the recipe.
+
+Recording captures text, number, and Boolean edits, including pastes and
+clears, in one table. Keep the headers and key values fixed. Use a
+separate workflow for formula edits.
+
+- Recording reads up to 10,000 table cells. A replay can edit up to 2,000
+  cells across the matched rows and columns.
+- Numeric keys and values require the same Excel date system on replay.
+  Re-record older recipes that use numeric dates to capture the date
+  system.
+
+### Apply the recipe
+
+In **Saved recipes**, choose a recipe and a target under **Run on**. Use
+**Preview targets** to check the table, columns, and matching rows.
+
+| Target | How to apply |
+| --- | --- |
+| **This workbook** | Choose **Run in this workbook**. Save the verified edits in Excel. |
+| **Saved XLSX files** | Choose the files and a new results location, or enter their full paths. Select **Run on saved files**. OfficeRoutines uses OfficeCLI to create checked copies. |
+
+**Recent runs** shows up to 20 writes from the local recipe library.
+For an unconfirmed run, inspect the workbook or output folder before
+retrying.
+
+### Share and export recipes
+
+New Mac installations store recipes in
+`~/Library/Application Support/OfficeRoutines/recipes`. The setup
+reuses recipes in existing pilot profiles. Set `OFRT_RECIPES` or
+pass `--recipes` to share another library across the companion, CLI, and
+MCP server.
+
+Export a recipe as JSON from the pane or with `job recipes show`. On the
+other computer, run `job recipes import NAME recipe.json` to save it in
+the local library.
+
+Before rolling back to a release without recipe descriptions, run
+`ofrt job recipes export-rollback ./rollback-recipes`. The export publishes
+a new library of compatible recipe files and keeps the descriptions in the
+active library. Point the older CLI or MCP server at the exported library
+with `--recipes ./rollback-recipes`.
+
+### Replay from the terminal
+
+```sh
+ofrt job recipes list
+ofrt job apply --preview weekly ./north.xlsx ./south.xlsx
+ofrt job apply --output ./checked-weekly weekly ./north.xlsx ./south.xlsx
+ofrt job apply --excel /private/path/office-connection.json --workbook report weekly
+```
+
+Use `--parameters values.json` with a JSON object holding the recipe's named
+values. An explicit CLI `--in-place` replay takes one closed XLSX file. It
+stages the edit, verifies readback, checks the source version under an
+OfficeRoutines file lock, and replaces the original. [Mac recipe qualification](../benchmarks/README.md#excel-recipe-recording-and-replay-on-macos)
+
+For a first saved replay, try the
+[weekly sales example](getting-started.md#replay-the-weekly-sales-example).
+The [MCP guide](mcp.md) covers recipe discovery, replay, and recovering a
+run outcome after reconnecting.
 
 ## Read a named table
 
-In a [pipeline](pipelines.md), use `workbook` and `table` in an input entry.
-Mix the result with saved files or folders in the same job.
+In a pipeline input, use `workbook` and `table` to point to an open table.
+Use the full path or alias. The same job can also read saved files and
+folders. [Configure pipeline inputs](pipelines.md#sources-and-types)
 
 ```json
-{"workbook":"catalog","table":"StockCatalog","columns":{"sku":"SKU","product":"Product"}}
+{
+  "workbook": "/Users/me/inventory/catalog.xlsx",
+  "table": "StockCatalog",
+  "columns": {
+    "sku": "SKU",
+    "product": "Product"
+  }
+}
 ```
 
-Each job reads a fresh snapshot of its requested live tables. Multiple
-projections of one live table use that snapshot. The adapter reads rows in
-batches and the companion stages them under the job's temporary disk quota,
-up to 64 MiB for live snapshots. It excludes Excel totals rows. For numeric
-Excel date cells, specify `date_system` as `1900` or `1904` on the live input.
-ISO date strings work without that setting. The `reads` receipt counts live
+Each job reads a fresh snapshot of each live table and uses it for all
+column selections from that table. The companion reads in batches,
+skips totals rows, and stages up to 64 MiB of live snapshots under the
+job's temporary disk quota.
+
+For numeric Excel date cells, set `date_system` to `1900` or `1904`.
+ISO dates can be read directly. The `reads` receipt counts connected
 workbooks, tables, and Office syncs.
 
 Edits, calculations, sheet or table changes, and reconnection advance the
 workbook version. An interrupted or invalidated snapshot fails the job
-before a saved result is published. Open panes try to reconnect after a
-dropped connection. After a companion restart, use the new pairing code.
+before a saved result is published. Open panes use their enrollment to
+reconnect after a dropped connection.
 
 ## Update a named table by key
 
@@ -89,7 +281,12 @@ Live patches support up to 2,000 input cells and 512 KiB of request data.
 Dates written through a patch use ISO text.
 
 The receipt describes an update in the open workbook. Use Excel Save to
-persist it to disk. If a connection closes before readback, inspect the
+persist it to disk. macOS may ask for approval when Excel needs access to a
+new destination. Enrollment covers the OfficeRoutines connection. Excel still
+uses the file permissions you grant in macOS.
+[macOS App Sandbox file access](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox)
+
+If a connection closes before readback, inspect the
 table before retrying. A closed pane or a different paired workbook gets a
 new binding and requires a fresh job.
 
@@ -116,7 +313,7 @@ the expected summaries and report cells stay the same.
 
    ```sh
    python3 benchmarks/native_excel.py run .benchmarks/native-excel-v3 --case initial \
-     --connection /private/path/office-relay.json --excel-build 'Excel build' \
+     --connection /private/path/office-connection.json --excel-build 'Excel build' \
      --out .benchmarks/native-initial
    ```
 
@@ -128,7 +325,7 @@ the expected summaries and report cells stay the same.
      --case initial --receipt .benchmarks/native-initial/receipt.json
    ```
 
-4. Close the initial workbooks and pair the repeat workbooks using the same
+4. Close the initial workbooks and connect the repeat workbooks using the same
    aliases. In the opened repeat catalog, change the SKU at the address
    printed during preparation to `X-00` and keep it unsaved. Repeat the run
    and saved report check with `--case repeat` and the new results directory.
@@ -142,4 +339,6 @@ package independently of the adapter. With `--receipt`, it creates
 the live receipt, the report before the run, and the verified saved workbook.
 
 The Go and TypeScript tests cover simulated Office responses and the live
-transport. The desktop fixture still needs native Excel qualification.
+transport. Both desktop cases passed on macOS arm64 with Excel
+16.82.24021116, including the report saved by Excel in each case.
+[Desktop benchmark results](../benchmarks/README.md#desktop-excel-on-macos-arm64)

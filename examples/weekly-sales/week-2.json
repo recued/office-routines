@@ -1,0 +1,15 @@
+[
+  {"command": "set", "path": "/Sheet1/A1", "props": {"value": "Branch"}},
+  {"command": "set", "path": "/Sheet1/B1", "props": {"value": "Amount"}},
+  {"command": "set", "path": "/Sheet1/C1", "props": {"value": "Review"}},
+  {"command": "set", "path": "/Sheet1/A2", "props": {"value": "West"}},
+  {"command": "set", "path": "/Sheet1/B2", "props": {"value": 210}},
+  {"command": "set", "path": "/Sheet1/C2", "props": {"value": "Pending"}},
+  {"command": "set", "path": "/Sheet1/A3", "props": {"value": "North"}},
+  {"command": "set", "path": "/Sheet1/B3", "props": {"value": 145}},
+  {"command": "set", "path": "/Sheet1/C3", "props": {"value": "Pending"}},
+  {"command": "set", "path": "/Sheet1/A4", "props": {"value": "South"}},
+  {"command": "set", "path": "/Sheet1/B4", "props": {"value": 405}},
+  {"command": "set", "path": "/Sheet1/C4", "props": {"value": "Pending"}},
+  {"command": "add", "parent": "/Sheet1", "type": "table", "props": {"name": "Sales", "range": "A1:C4"}}
+]

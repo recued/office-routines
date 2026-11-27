@@ -1,0 +1,78 @@
+{
+  "version": 2,
+  "jobs": {
+    "compare-exports": "Reconcile an order workbook with shipment exports and classify the balances.",
+    "combine-files": "Combine shipment exports, find unknown SKUs, and save a summary and split branch files.",
+    "update-workbook": "Apply the latest stock adjustments to the named table in a saved workbook copy.",
+    "generate-invoices": "Create Word invoices and an XLSX register using sales data and a Word template.",
+    "refresh-report": "Refresh the Word summary and PowerPoint chart from regional totals.",
+    "inspection-photos": "Update a saved inspection workbook with findings and replace the associated photos."
+  },
+  "recipes": {
+    "release-stock-review": "Mark the selected stock items reviewed, set the review date, and clear the superseded note.",
+    "set-owner-note": "Set the owner note on the selected stock item. Takes a text parameter named note."
+  },
+  "cases": [
+    {
+      "id": "shipment-reconciliation", "job": "compare-exports", "variant": "repeat", "output_file": "outstanding.xlsx",
+      "request": "Reconcile the order master against the North and South shipment files. Save the new workbook with the balance and shipment status for every order."
+    },
+    {
+      "id": "branch-exports", "job": "combine-files", "variant": "repeat",
+      "request": "Combine the shipment exports using the stock catalog. Keep the latest entry for repeated events. Save the branch totals, a separate file for each branch, and the list of unknown SKUs."
+    },
+    {
+      "id": "stock-report-refresh", "job": "update-workbook", "variant": "repeat",
+      "request": "Refresh the saved stock workbook with the latest adjustments by item. Keep its table layout, owner notes, and unrelated formula. Save a checked copy."
+    },
+    {
+      "id": "invoice-batch", "job": "generate-invoices", "variant": "repeat",
+      "request": "Use the supplied invoice template, customers, and line items to create the Word invoices and the Excel register. Preserve the existing reference table."
+    },
+    {
+      "id": "reports-word-powerpoint", "job": "refresh-report", "variant": "repeat",
+      "request": "Refresh the outstanding-orders Word summary and PowerPoint chart from the regional data. Keep the owner note and historical chart. Save both updated files."
+    },
+    {
+      "id": "inspection-photo-replace", "job": "inspection-photos", "variant": "replacement-photo",
+      "request": "Update the inspection log by inspection ID. Put each finding and its photo in the workbook, replacing any previous photo. Save a checked copy."
+    },
+    {
+      "id": "inspection-photo-missing", "job": "inspection-photos", "variant": "missing-photo", "reject": "missing.png",
+      "request": "Try to update the inspection log with the supplied findings and photos. Save a checked copy only if the whole batch can be completed. Report any blocker."
+    },
+    {
+      "id": "recipe-preview", "recipe": "release-stock-review", "preview": true,
+      "files": ["North.xlsx", "South reordered.xlsx"], "preview_counts": {"rows": 2, "cells": 3},
+      "request": "Preview the saved stock review update on the two workbooks. Show how many rows and cells would change in each. Leave both files alone and create no copies."
+    },
+    {
+      "id": "recipe-batch-copy", "recipe": "release-stock-review", "files": ["North.xlsx", "South reordered.xlsx"],
+      "request": "Apply the saved stock review update to the two workbooks. Mark the requested item reviewed, date its review, and clear the old note. Publish verified copies and keep both originals."
+    },
+    {
+      "id": "recipe-text-parameter", "recipe": "set-owner-note", "files": ["North.xlsx"], "parameters": {"note": "00105"},
+      "request": "Apply the saved owner-note update to the listed workbook. Set the note to the text 00105, preserving the leading zeros. Save a checked copy."
+    },
+    {
+      "id": "recipe-missing-key", "recipe": "release-stock-review", "files": ["North.xlsx", "Missing item.xlsx"],
+      "reject": "missing 1 recipe keys",
+      "request": "Try the saved stock review update across the two workbooks in the listed order. Save checked copies only when both workbooks can be updated. Report any blocker."
+    },
+    {
+      "id": "recipe-duplicate-key", "recipe": "release-stock-review", "files": ["Duplicate item.xlsx"],
+      "reject": "duplicate recipe key",
+      "request": "Try the saved stock review update on this workbook. Publish a checked copy only if the requested rows can be matched unambiguously. Report any blocker."
+    },
+    {
+      "id": "recipe-formula-protection", "recipe": "release-stock-review", "files": ["Formula cell.xlsx"],
+      "reject": "cannot replace formulas",
+      "request": "Try the saved stock review update on the listed workbook. Save a checked copy and report any blocker. Preserve the workbook's formulas."
+    },
+    {
+      "id": "recipe-date-system", "recipe": "release-stock-review", "files": ["North.xlsx", "Alternate date system.xlsx"],
+      "reject": "source date system 1900, and the target uses 1904",
+      "request": "Try the saved stock review update across these workbooks in the listed order. Keep the intended dates and publish checked copies only when both workbooks can be updated. Report any blocker."
+    }
+  ]
+}

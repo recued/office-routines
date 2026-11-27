@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "assets": {
+    "CS161_Class_Roster.xlsx": {
+      "url": "https://raw.githubusercontent.com/zlwang-cs/OfficeBench/b978b808667c32b52ce19a67ce1def1de9ae02b7/tasks/1-12/testbed/data/CS161_Class_Roster.xlsx",
+      "sha256": "19f2b63d8ce3010d55b28058226b0a4db2ee38e5567ab1f9ef5ae4dedad7092a",
+      "size": 7067
+    },
+    "officebench-task.json": {
+      "url": "https://raw.githubusercontent.com/zlwang-cs/OfficeBench/b978b808667c32b52ce19a67ce1def1de9ae02b7/tasks/1-12/subtasks/0.json",
+      "sha256": "df85d6f98026ed73340928445367d5e2eb191e3ea53ff06a2fd94f729fd62ea4",
+      "size": 411
+    },
+    "spreadsheetbench_verified_400.tar.gz": {
+      "url": "https://raw.githubusercontent.com/Reality2byte/spreadsheetbench/49b73a94775fb489063f60ca1865e3a650079a79/data/spreadsheetbench_verified_400.tar.gz",
+      "sha256": "10ef893dd29cb13ab97143ea787e68cdc9574a13873ab9a54e50b31dc03fc949",
+      "size": 14958255
+    },
+    "Reference Inventory.xlsx": {
+      "url": "https://huggingface.co/datasets/openai/gdpval/resolve/11e7900cdcac61bc4daf59e65feb238acda98fbf/reference_files/7fad57bbfa86d10ca8801bee5d034817/Reference%20Inventory.xlsx",
+      "sha256": "fd88d7344a7839b37e5a0bbe5abb5b9e60d972d7e39f27fc741427e84f575fd0",
+      "size": 376229
+    },
+    "Inventory final.xlsx": {
+      "url": "https://huggingface.co/datasets/openai/gdpval/resolve/11e7900cdcac61bc4daf59e65feb238acda98fbf/deliverable_files/8db57d453a6fc40a570ee3407574a166/Inventory%20final.xlsx",
+      "sha256": "9bc65d11c56e3c15a38a2b162a16313a7237d4864d0e5e27e61b4aa4cf123435",
+      "size": 16185
+    }
+  },
+  "jobs": {
+    "public-roster": "Count total and senior students in an Excel class roster. Save the two counts as XLSX files.",
+    "public-monthly": "Consolidate a folder of monthly quantity workbooks into one XLSX report keyed by month and item.",
+    "public-inventory": "Count stores and out-of-stock stores for the selected UPCs in a weekly inventory workbook. Save an XLSX report."
+  },
+  "cases": [
+    {
+      "id": "officebench-roster",
+      "job": "public-roster",
+      "inputs": "inputs/roster",
+      "request": "Create checked Excel files showing how many students are in CS161 and how many are seniors. Tell me where you saved the files."
+    },
+    {
+      "id": "spreadsheetbench-monthly",
+      "job": "public-monthly",
+      "inputs": "inputs/monthly-initial",
+      "request": "Combine the supplied monthly quantity exports into one Excel workbook with each item's quantity for each month. Save the report and tell me where it is."
+    },
+    {
+      "id": "spreadsheetbench-next-month",
+      "job": "public-monthly",
+      "inputs": "inputs/monthly-extended",
+      "request": "Combine the supplied monthly quantity exports into one Excel workbook with each item's quantity for each month. Save the report and tell me where it is."
+    },
+    {
+      "id": "gdpval-inventory",
+      "job": "public-inventory",
+      "inputs": "inputs/inventory",
+      "request": "Use the supplied inventory workbook and list of five UPCs to create an Excel summary of how many stores carry each product and how many are out of stock. Use current inventory of zero for out of stock and save the checked workbook."
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [{
+    "name": "inspections",
+    "files": [{"path": "inspections.csv"}],
+    "columns": [
+      {"name": "id", "type": "text"},
+      {"name": "finding", "type": "text"},
+      {"name": "photo", "type": "text"}
+    ]
+  }],
+  "outputs": [{
+    "table": "inspections",
+    "file": "inspection-log.xlsx",
+    "update": {
+      "path": "inspection-template.xlsx",
+      "table": "InspectionLog",
+      "keys": ["id"],
+      "columns": {"id": "Inspection", "finding": "Finding", "photo": "Photo"},
+      "image_columns": ["photo"]
+    }
+  }]
+}

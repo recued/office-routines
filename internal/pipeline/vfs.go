@@ -8,7 +8,7 @@ import (
 
 	sqlite "github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/vfs"
-	"officerelay/internal/staging"
+	"officeroutines/internal/staging"
 )
 
 // All databases in this VFS belong to one job and have one connection.

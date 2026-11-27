@@ -1,4 +1,5 @@
 /bin/
+/dist/
 /.benchmarks/
 __pycache__/
 /excel-addin/node_modules/

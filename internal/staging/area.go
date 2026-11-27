@@ -33,7 +33,7 @@ func New(parent string, limit int64) (*Area, error) {
 		}
 		parent = absolute
 	}
-	dir, err := os.MkdirTemp(parent, ".officerelay-data-")
+	dir, err := os.MkdirTemp(parent, ".ofrt-data-")
 	if err != nil {
 		return nil, err
 	}

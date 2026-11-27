@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"officerelay/internal/data"
-	"officerelay/internal/officecli"
-	"officerelay/internal/ooxml"
+	"officeroutines/internal/data"
+	"officeroutines/internal/officecli"
+	"officeroutines/internal/ooxml"
 )
 
 type InvoiceJob struct {
@@ -79,7 +79,7 @@ func generateInvoices(ctx context.Context, reader *data.Reader, client *officecl
 			return err
 		}
 		template := filepath.Join(private, "template.docx")
-		if err := data.CopySaved(input, template); err != nil {
+		if err := data.CopySaved(ctx, input, template); err != nil {
 			return err
 		}
 		snapshot, err := ooxml.ReadWord(template)
@@ -247,6 +247,10 @@ func readInvoices(ctx context.Context, reader *data.Reader, directory string, sp
 }
 
 func invoiceFile(id string) string {
+	return portableOfficeFilename(id, "invoice", ".docx")
+}
+
+func portableOfficeFilename(id, prefix, extension string) string {
 	safe := len(id) <= 100
 	for _, letter := range id {
 		safe = safe && (letter >= '0' && letter <= '9' ||
@@ -261,10 +265,10 @@ func invoiceFile(id string) string {
 		safe = false
 	}
 	if safe {
-		return id + ".docx"
+		return id + extension
 	}
 	digest := sha256.Sum256([]byte(id))
-	return fmt.Sprintf("invoice-%x.docx", digest[:16])
+	return fmt.Sprintf("%s-%x%s", prefix, digest[:16], extension)
 }
 
 func money(cents int64) string {

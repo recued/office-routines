@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [
+    {
+      "name": "products",
+      "columns": [{"name": "upc", "type": "text"}],
+      "files": [{"path": "requested-upcs.csv"}]
+    },
+    {
+      "name": "inventory",
+      "columns": [
+        {"name": "upc", "type": "text"},
+        {"name": "store", "type": "text"},
+        {"name": "on_hand", "type": "integer"}
+      ],
+      "files": [{"path": "Reference Inventory.xlsx", "sheet": "DATA", "columns": {
+        "upc": "UPC", "store": "Store Number", "on_hand": "Current Week Inv"
+      }}]
+    }
+  ],
+  "steps": [
+    {"name": "selected", "op": "join", "left": "products", "right": "inventory", "join_kind": "inner", "keys": [{"left": "upc", "right": "upc"}]},
+    {"name": "stores", "op": "deduplicate", "input": "selected", "keys": ["upc", "right_store"]},
+    {"name": "empty_stores", "op": "filter", "input": "stores", "where": [{"column": "right_on_hand", "test": "eq", "value": "0"}]},
+    {"name": "store_counts", "op": "group", "input": "stores", "by": ["upc"], "totals": [{"name": "stores", "op": "count"}]},
+    {"name": "empty_counts", "op": "group", "input": "empty_stores", "by": ["upc"], "totals": [{"name": "out_of_stock", "op": "count"}]},
+    {"name": "counts", "op": "join", "left": "store_counts", "right": "empty_counts", "join_kind": "left", "keys": [{"left": "upc", "right": "upc"}]}
+  ],
+  "outputs": [{"table": "counts", "file": "inventory-counts.xlsx"}]
+}

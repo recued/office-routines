@@ -1,6 +1,7 @@
 package liveexcel
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -13,31 +14,49 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/appconfig"
+	"officeroutines/internal/data"
+	"officeroutines/internal/ooxml"
+	"officeroutines/internal/publish"
+	"officeroutines/internal/recipes"
 )
 
 const DefaultPort = 8765
 
+// Preserve the connection file format issued to existing clients.
+const connectionKind = "officeroutines-excel-connection"
+
 type ServeOptions struct {
-	Port           int
-	Certificate    string
-	PrivateKey     string
-	Assets         string
-	ConnectionFile string
+	Port            int
+	Transport       string
+	Certificate     string
+	PrivateKey      string
+	Assets          string
+	ConnectionFile  string
+	EnrollmentFile  string
+	Workbooks       string
+	RecipeDirectory string
+	HidePairingCode bool
+	WorkbookJob     func(context.Context, string, json.RawMessage) (any, error)
+	DocumentJob     func(context.Context, ooxml.App, string, json.RawMessage) (any, error)
+	OpenDesktop     func(context.Context) error
 }
 
 type connection struct {
+	Kind        string `json:"kind,omitempty"`
 	Origin      string `json:"origin"`
 	Token       string `json:"token"`
-	Certificate string `json:"certificate"`
+	Certificate string `json:"certificate,omitempty"`
 }
 
 type service struct {
 	workbooks *hub
+	host      string
 	token     string
 	assets    fs.FS
 }
@@ -47,7 +66,48 @@ type snapshotRequest struct {
 	Tables   []string `json:"tables,omitempty"`
 }
 
-var assetFiles = []string{"pane.html", "pane.css", "pane.js", "excel.js"}
+var assetFiles = []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js",
+	"document-pane.js", "document-text.js"}
+
+func serveTransport(options ServeOptions) (string, *tls.Config, string, error) {
+	scheme := options.Transport
+	hasTLSFiles := options.Certificate != "" || options.PrivateKey != ""
+	if scheme == "" {
+		scheme = "http"
+		if hasTLSFiles {
+			scheme = "https"
+		}
+	}
+	switch scheme {
+	case "http":
+		if hasTLSFiles {
+			return "", nil, "", fmt.Errorf("HTTP mode does not take TLS files")
+		}
+		return scheme, nil, "", nil
+	case "https":
+		if options.Certificate == "" || options.PrivateKey == "" {
+			return "", nil, "", fmt.Errorf("HTTPS requires both a localhost certificate and key")
+		}
+	default:
+		return "", nil, "", fmt.Errorf("choose http or https for the loopback transport")
+	}
+	pem, err := os.ReadFile(options.Certificate)
+	if err != nil {
+		return "", nil, "", err
+	}
+	key, err := os.ReadFile(options.PrivateKey)
+	if err != nil {
+		return "", nil, "", err
+	}
+	pair, err := tls.X509KeyPair(pem, key)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if err := pair.Leaf.VerifyHostname("localhost"); err != nil {
+		return "", nil, "", err
+	}
+	return scheme, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, string(pem), nil
+}
 
 // Serve hosts the task pane, browser connection, and authenticated control
 // routes on loopback. The connection file belongs to this instance.
@@ -55,19 +115,8 @@ func Serve(ctx context.Context, options ServeOptions, log io.Writer) error {
 	if options.Port < 0 || options.Port > 65535 || options.ConnectionFile == "" || options.Assets == "" {
 		return fmt.Errorf("a valid port, connection file, and built add-in folder are required")
 	}
-	pem, err := os.ReadFile(options.Certificate)
+	scheme, tlsConfig, certificate, err := serveTransport(options)
 	if err != nil {
-		return err
-	}
-	key, err := os.ReadFile(options.PrivateKey)
-	if err != nil {
-		return err
-	}
-	pair, err := tls.X509KeyPair(pem, key)
-	if err != nil {
-		return err
-	}
-	if err := pair.Leaf.VerifyHostname("localhost"); err != nil {
 		return err
 	}
 	assets := os.DirFS(options.Assets)
@@ -80,61 +129,151 @@ func Serve(ctx context.Context, options ServeOptions, log io.Writer) error {
 			return fmt.Errorf("add-in asset %s is not a regular file", name)
 		}
 	}
-	port := strconv.Itoa(options.Port)
-	listener, err := net.Listen("tcp4", "127.0.0.1:"+port)
+	listeners, port, err := listenLoopback(options.Port)
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
-	port = strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	info := connection{Origin: "https://localhost:" + port, Token: rand.Text() + rand.Text(), Certificate: string(pem)}
+	for _, listener := range listeners {
+		defer listener.Close()
+	}
+	host := "localhost:" + strconv.Itoa(port)
+	info := connection{Kind: connectionKind, Origin: scheme + "://" + host, Token: rand.Text() + rand.Text(), Certificate: certificate}
 	remove, err := writeConnection(options.ConnectionFile, info)
 	if err != nil {
 		return err
 	}
 	defer remove()
+	enrollment, err := loadWorkbookEnrollment(options)
+	if err != nil {
+		return err
+	}
+	library, err := recipes.Open(options.RecipeDirectory)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	pool := newHub(ctx, info.Origin, rand.Text())
-	api := &service{workbooks: pool, token: info.Token, assets: assets}
+	picker := appconfig.Env("MAC_PICKER")
+	if !filepath.IsAbs(picker) {
+		picker = ""
+	}
+	pool := newHub(ctx, info.Origin, rand.Text(), enrollment, library, picker)
+	pool.workbookJob = options.WorkbookJob
+	pool.documentJob = options.DocumentJob
+	pool.openDesktop = options.OpenDesktop
+	api := &service{workbooks: pool, host: host, token: info.Token, assets: assets}
 	server := &http.Server{
 		Handler: api.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		IdleTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10,
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12},
+		TLSConfig: tlsConfig,
 	}
 	server.Protocols = new(http.Protocols)
 	server.Protocols.SetHTTP1(true)
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
 	fmt.Fprintln(log, "Excel pane", info.Origin+"/pane.html")
-	fmt.Fprintln(log, "Pairing code", pool.pair)
-	err = server.ServeTLS(listener, "", "")
-	if errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
+	if !options.HidePairingCode {
+		fmt.Fprintln(log, "Pairing code", pool.pairingCode())
+	}
+	served := make(chan error, len(listeners))
+	for _, listener := range listeners {
+		go func() {
+			if tlsConfig != nil {
+				served <- server.ServeTLS(listener, "", "")
+			} else {
+				served <- server.Serve(listener)
+			}
+		}()
+	}
+	err = <-served
+	shutdown := ctx.Err() != nil
+	cancel()
+	_ = server.Close()
+	for i := 1; i < len(listeners); i++ {
+		<-served
+	}
+	if errors.Is(err, http.ErrServerClosed) && shutdown {
 		return nil
 	}
 	return err
 }
 
+// Reserve both localhost addresses before creating connection state or
+// advertising a pane URL. Both listeners share the same service and port.
+func listenLoopback(port int) ([]*net.TCPListener, int, error) {
+	v4, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		return nil, 0, fmt.Errorf("reserve companion IPv4 loopback: %w", err)
+	}
+	port = v4.Addr().(*net.TCPAddr).Port
+	v6, err := net.ListenTCP("tcp6", &net.TCPAddr{IP: net.IPv6loopback, Port: port})
+	if err != nil {
+		_ = v4.Close()
+		return nil, 0, fmt.Errorf("reserve companion IPv6 loopback: %w", err)
+	}
+	return []*net.TCPListener{v4, v6}, port, nil
+}
+
 func writeConnection(path string, info connection) (func(), error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	previous, old, err := appconfig.ReadPrivateFile(path, 128<<10)
+	switch {
+	case err == nil:
+		var record connection
+		decoder := json.NewDecoder(bytes.NewReader(previous))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&record) != nil || decoder.Decode(new(any)) != io.EOF || record.Origin != info.Origin ||
+			!record.validKind() || len(record.Token) < 26 ||
+			!record.matchesTransport() {
+			return nil, fmt.Errorf("the existing connection file belongs to a different service or origin")
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	file, err := appconfig.CreatePrivateTemp(filepath.Dir(path), ".ofrt-connection-")
 	if err != nil {
 		return nil, err
 	}
+	defer os.Remove(file.Name())
 	fileInfo, err := file.Stat()
 	if err != nil {
 		file.Close()
 		return nil, err
 	}
-	remove := func() {
+	if err := errors.Join(json.NewEncoder(file).Encode(info), file.Close()); err != nil {
+		return nil, err
+	}
+	if old == nil {
+		if err := publish.MoveNew(file.Name(), path); err != nil {
+			return nil, err
+		}
+	} else {
+		// Serve holds the listener for this origin before publishing its connection.
+		current, err := os.Lstat(path)
+		if err != nil || !os.SameFile(old, current) {
+			return nil, fmt.Errorf("the previous connection file changed during startup")
+		}
+		if err := os.Rename(file.Name(), path); err != nil {
+			return nil, err
+		}
+	}
+	return func() {
 		if current, err := os.Lstat(path); err == nil && os.SameFile(fileInfo, current) {
 			_ = os.Remove(path)
 		}
+	}, nil
+}
+
+func (info connection) validKind() bool {
+	switch info.Kind {
+	case connectionKind, "officerelay-excel-connection", "":
+		return true
 	}
-	if err := errors.Join(json.NewEncoder(file).Encode(info), file.Close()); err != nil {
-		remove()
-		return nil, err
-	}
-	return remove, nil
+	return false
+}
+
+func (info connection) matchesTransport() bool {
+	return strings.HasPrefix(info.Origin, "http://") && info.Certificate == "" ||
+		strings.HasPrefix(info.Origin, "https://") && strings.Contains(info.Certificate, "-----BEGIN CERTIFICATE-----")
 }
 
 func (s *service) handler() http.Handler {
@@ -148,8 +287,20 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/version", s.version)
 	mux.HandleFunc("POST /v1/snapshot", s.snapshot)
 	mux.HandleFunc("POST /v1/patch", s.patch)
+	mux.HandleFunc("POST /v1/document-text", s.documentText)
+	mux.HandleFunc("POST /v1/pairing-code", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(frame{Type: "done", PairingCode: s.workbooks.pairingCode()})
+	})
+	mux.HandleFunc("POST /v1/forget-excel", func(w http.ResponseWriter, r *http.Request) {
+		code, err := s.workbooks.forgetEnrollment()
+		if err != nil {
+			replyError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(frame{Type: "done", PairingCode: code})
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if "https://"+r.Host != s.workbooks.origin {
+		if r.Host != s.host {
 			http.Error(w, "Use the local companion address", http.StatusForbidden)
 			return
 		}
@@ -207,9 +358,17 @@ func (s *service) patch(w http.ResponseWriter, r *http.Request) {
 		replyError(w, fmt.Errorf("a live patch needs keys and data columns within the %d-cell limit", data.MaxLivePatchCells))
 		return
 	}
-	for _, row := range request.Rows {
+	if request.Mask != nil && len(request.Mask) != len(request.Rows) {
+		replyError(w, fmt.Errorf("live patch mask differs from the rows"))
+		return
+	}
+	for index, row := range request.Rows {
 		if len(row) != width {
 			replyError(w, fmt.Errorf("live patch row width differs from the headers"))
+			return
+		}
+		if request.Mask != nil && len(request.Mask[index]) != width {
+			replyError(w, fmt.Errorf("live patch mask differs from the headers"))
 			return
 		}
 	}
@@ -246,5 +405,5 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, target any, limit int
 }
 
 func replyError(w http.ResponseWriter, err error) {
-	_ = json.NewEncoder(w).Encode(frame{Type: "error", Message: err.Error()})
+	_ = json.NewEncoder(w).Encode(frame{Type: "error", Message: err.Error(), Uncertain: WriteUnconfirmed(err)})
 }

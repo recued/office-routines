@@ -66,20 +66,28 @@ type relationship struct {
 
 type relationships map[string]relationship
 
-func (doc *document) relationships(part string) (relationships, error) {
-	var data struct {
-		Items []struct {
-			ID     string `xml:"Id,attr"`
-			Target string `xml:"Target,attr"`
-			Mode   string `xml:"TargetMode,attr"`
-			Kind   string `xml:"Type,attr"`
-		} `xml:"Relationship"`
-	}
-	folder := path.Dir(part)
-	rels := path.Join(folder, "_rels", path.Base(part)+".rels")
+type packageLink struct {
+	ID     string `xml:"Id,attr"`
+	Kind   string `xml:"Type,attr"`
+	Target string `xml:"Target,attr"`
+	Mode   string `xml:"TargetMode,attr,omitempty"`
+}
+
+type packageLinks struct {
+	XMLName xml.Name
+	Items   []packageLink `xml:"Relationship"`
+}
+
+func relationshipPart(part string) string {
 	if part == "" {
-		rels = "_rels/.rels"
+		return "_rels/.rels"
 	}
+	return path.Join(path.Dir(part), "_rels", path.Base(part)+".rels")
+}
+
+func (doc *document) relationships(part string) (relationships, error) {
+	rels := relationshipPart(part)
+	var data packageLinks
 	if err := doc.decode(rels, &data); err != nil {
 		return nil, err
 	}
@@ -88,10 +96,7 @@ func (doc *document) relationships(part string) (relationships, error) {
 		if item.Mode == "External" {
 			continue
 		}
-		target := path.Join(folder, item.Target)
-		if strings.HasPrefix(item.Target, "/") {
-			target = path.Clean(strings.TrimPrefix(item.Target, "/"))
-		}
+		target := item.localTarget(part)
 		if _, ok := doc.parts[target]; ok {
 			if _, duplicate := targets[item.ID]; duplicate {
 				return nil, fmt.Errorf("duplicate relationship %q in %s", item.ID, rels)
@@ -100,6 +105,13 @@ func (doc *document) relationships(part string) (relationships, error) {
 		}
 	}
 	return targets, nil
+}
+
+func (link packageLink) localTarget(owner string) string {
+	if strings.HasPrefix(link.Target, "/") {
+		return path.Clean(strings.TrimPrefix(link.Target, "/"))
+	}
+	return path.Join(path.Dir(owner), link.Target)
 }
 
 func (rels relationships) target(id string) (string, error) {

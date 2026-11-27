@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"github.com/xuri/excelize/v2"
-	"officerelay/internal/data"
-	"officerelay/internal/officecli"
-	"officerelay/internal/ooxml"
+	"officeroutines/internal/data"
+	"officeroutines/internal/filescope"
+	"officeroutines/internal/officecli"
+	"officeroutines/internal/ooxml"
 )
 
 const (
@@ -21,18 +22,26 @@ const (
 	maxWorkbookPatchBytes = 8 << 20
 )
 
-func outputColumns(table relation, mappings map[string]string, keys []string) ([]string, []int, error) {
+func workbookHeaders(table relation, mappings map[string]string) ([]string, error) {
 	headers, err := headerMap(table.columns, mappings)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	seen := make(map[string]bool)
 	for _, header := range headers {
 		key := strings.ToLower(header)
 		if seen[key] || strings.TrimSpace(key) == "" {
-			return nil, nil, fmt.Errorf("each output column requires a distinct target header")
+			return nil, fmt.Errorf("each output column requires a distinct target header")
 		}
 		seen[key] = true
+	}
+	return headers, nil
+}
+
+func outputColumns(table relation, mappings map[string]string, keys []string) ([]string, []int, error) {
+	headers, err := workbookHeaders(table, mappings)
+	if err != nil {
+		return nil, nil, err
 	}
 	var indexes []int
 	for _, key := range keys {
@@ -55,27 +64,61 @@ type workbookChange struct {
 	values []any
 	row    int
 	styles []int
+	source PreviewRow
 }
 
-func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stage string, output Output) (int, error) {
+func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stage string, output Output, preview *WorkbookPreview) (int, error) {
 	target := *output.Update
 	if !baseName(output.File) || !strings.EqualFold(filepath.Ext(output.File), ".xlsx") ||
 		output.Folder != "" || output.Format != "" || len(output.SplitBy) > 0 ||
 		!strings.EqualFold(filepath.Ext(target.Path), ".xlsx") || strings.TrimSpace(target.Table) == "" {
 		return 0, fmt.Errorf("a saved table update needs an XLSX template, named table, and new XLSX output")
 	}
+	if target.Fill {
+		return run.fillWorkbook(ctx, table, root, stage, output, preview)
+	}
+	loaded := table
+	if preview != nil {
+		table.columns = table.columns[:len(table.columns)-previewOriginColumns]
+	}
 	headers, keys, err := outputColumns(table, target.Columns, target.Keys)
 	if err != nil {
 		return 0, err
 	}
+	imageColumns, err := imageColumnIndexes(table, target.ImageColumns, keys)
+	if err != nil {
+		return 0, err
+	}
+	var imageRoot *os.Root
+	var stagedImages map[string]stagedImage
+	if len(imageColumns) > 0 {
+		imageDirectory, err := filescope.Source(ctx, root)
+		if err != nil {
+			return 0, err
+		}
+		imageRoot, err = os.OpenRoot(imageDirectory)
+		if err != nil {
+			return 0, err
+		}
+		defer imageRoot.Close()
+		stagedImages = make(map[string]stagedImage)
+	}
 	changes := make(map[string]*workbookChange)
 	totalBytes := 0
-	if err := run.readRows(ctx, table, "_ord", func(row []any) error {
+	var previewOrder []*workbookChange
+	if err := run.readRows(ctx, loaded, "_ord", func(row []any) error {
 		if len(changes) >= maxWorkbookPatchCells/len(headers) {
 			return fmt.Errorf("saved table update exceeds the %d-cell batch limit", maxWorkbookPatchCells)
 		}
+		var source PreviewRow
+		if preview != nil {
+			row, source = previewInputRow(root, row)
+		}
 		key := changeKey(row, keys)
 		if key == "" || changes[key] != nil {
+			if preview != nil {
+				return fmt.Errorf("%s row %d has an empty or duplicate update key", source.File, source.Row)
+			}
 			return fmt.Errorf("saved table update contains an empty or duplicate key")
 		}
 		encoded, err := json.Marshal(row)
@@ -86,7 +129,24 @@ func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stag
 		if totalBytes > maxWorkbookPatchBytes {
 			return fmt.Errorf("saved table update input exceeds %d bytes", maxWorkbookPatchBytes)
 		}
-		changes[key] = &workbookChange{values: slices.Clone(row), styles: make([]int, len(headers))}
+		for _, index := range imageColumns {
+			name, ok := row[index].(string)
+			if !ok || strings.TrimSpace(name) == "" {
+				return fmt.Errorf("image column %q requires a photo path", table.columns[index].Name)
+			}
+			if _, staged := stagedImages[name]; !staged {
+				image, err := stageImage(imageRoot, run.store.area, name)
+				if err != nil {
+					return fmt.Errorf("prepare image %q: %w", name, err)
+				}
+				stagedImages[name] = image
+			}
+		}
+		change := &workbookChange{values: slices.Clone(row), styles: make([]int, len(headers)), source: source}
+		changes[key] = change
+		if preview != nil {
+			previewOrder = append(previewOrder, change)
+		}
 		return nil
 	}); err != nil {
 		return 0, err
@@ -98,13 +158,20 @@ func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stag
 	if !filepath.IsAbs(template) {
 		template = filepath.Join(root, template)
 	}
-	file := filepath.Join(stage, output.File)
-	if err := data.CopySaved(template, file); err != nil {
+	template, err = filescope.Source(ctx, template)
+	if err != nil {
 		return 0, err
+	}
+	file := template
+	if preview == nil {
+		file = filepath.Join(stage, output.File)
+		if err := data.CopySaved(ctx, template, file); err != nil {
+			return 0, err
+		}
 	}
 	var edits []officecli.Edit
 	matched := 0
-	before, columns, err := run.visitTargetTable(ctx, file, target, headers, func(number int, sheet string, positions []int, fields []ooxml.ExcelCell, format data.Format) error {
+	before, columns, err := run.visitTargetTable(ctx, file, target, headers, func(_ *ooxml.Workbook, number int, sheet string, positions []int, fields []ooxml.ExcelCell, format data.Format) error {
 		change, err := targetChange(changes, table, keys, fields, format)
 		if err != nil || change == nil {
 			return err
@@ -125,14 +192,35 @@ func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stag
 			if fields[i].Formula != nil {
 				return fmt.Errorf("saved table update would replace the formula at %s", address)
 			}
+			if preview != nil {
+				if !matchesSavedCell(table.columns[i], value, fields[i], fields[i].Style, format) {
+					preview.addChange(change.source, sheet, address, fields[i].Value, table.columns[i].text(value))
+				}
+				continue
+			}
 			change.styles[i] = fields[i].Style
-			edits = append(edits, officecli.Edit{Command: "set", Path: "/" + sheet + "/" + address,
-				Props: savedCellProperties(table.columns[i], value)})
+			var props map[string]any
+			if slices.Contains(imageColumns, i) {
+				image := stagedImages[value.(string)]
+				props = map[string]any{"image": image.path}
+			} else {
+				props = savedCellProperties(table.columns[i], value)
+			}
+			edits = append(edits, officecli.Edit{Command: "set", Path: "/" + sheet + "/" + address, Props: props})
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
+	}
+	if preview != nil {
+		preview.InputRows, preview.MatchedRows = len(changes), matched
+		for _, change := range previewOrder {
+			if change.row == 0 {
+				preview.Unmatched = append(preview.Unmatched, change.source)
+			}
+		}
+		return matched, nil
 	}
 	if matched != len(changes) {
 		return 0, fmt.Errorf("saved target table is missing %d update keys", len(changes)-matched)
@@ -141,7 +229,7 @@ func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stag
 		return 0, err
 	}
 	verified := 0
-	after, actualColumns, err := run.visitTargetTable(ctx, file, target, headers, func(number int, _ string, _ []int, fields []ooxml.ExcelCell, format data.Format) error {
+	after, actualColumns, err := run.visitTargetTable(ctx, file, target, headers, func(book *ooxml.Workbook, number int, _ string, _ []int, fields []ooxml.ExcelCell, format data.Format) error {
 		change, err := targetChange(changes, table, keys, fields, format)
 		if err != nil || change == nil {
 			return err
@@ -151,6 +239,16 @@ func (run *engine) patchWorkbook(ctx context.Context, table relation, root, stag
 		}
 		for i, expected := range change.values {
 			if slices.Contains(keys, i) {
+				continue
+			}
+			if slices.Contains(imageColumns, i) {
+				image := stagedImages[expected.(string)]
+				if fields[i].Style != change.styles[i] {
+					return fmt.Errorf("saved image cell style differs in column %q", headers[i])
+				}
+				if err := book.CheckCellImage(fields[i], image.size, image.digest); err != nil {
+					return fmt.Errorf("verify image in column %q: %w", headers[i], err)
+				}
 				continue
 			}
 			if !matchesSavedCell(table.columns[i], expected, fields[i], change.styles[i], format) {
@@ -238,7 +336,7 @@ func matchesSavedCell(column Column, expected any, actual ooxml.ExcelCell, style
 }
 
 func (run *engine) visitTargetTable(ctx context.Context, file string, target WorkbookTarget, headers []string,
-	visit func(int, string, []int, []ooxml.ExcelCell, data.Format) error) (table ooxml.ExcelTable, positions []int, err error) {
+	visit func(*ooxml.Workbook, int, string, []int, []ooxml.ExcelCell, data.Format) error) (table ooxml.ExcelTable, positions []int, err error) {
 	source, err := os.Open(file)
 	if err != nil {
 		return table, nil, err
@@ -257,43 +355,9 @@ func (run *engine) visitTargetTable(ctx context.Context, file string, target Wor
 	if err != nil {
 		return table, nil, err
 	}
-	window, err := table.Bounds()
-	if err != nil {
-		return table, nil, err
-	}
 	format := data.Format{Workbook: true, Date1904: workbook.Date1904}
-	fields := make([]ooxml.ExcelCell, len(headers))
-	err = workbook.Cells(ctx, table.Sheet, run.store.area, func(number int, cells []ooxml.ExcelCell) error {
-		if number == window.FirstRow {
-			indexes := make(map[string]int)
-			for index := window.FirstColumn; index <= min(window.LastColumn, len(cells)); index++ {
-				header := cells[index-1].Value
-				if indexes[header] != 0 {
-					return fmt.Errorf("duplicate target table header %q", header)
-				}
-				indexes[header] = index
-			}
-			for _, header := range headers {
-				index := indexes[header]
-				if index == 0 {
-					return fmt.Errorf("missing target table header %q", header)
-				}
-				positions = append(positions, index)
-			}
-		}
-		if number <= window.FirstRow || number > window.LastRow {
-			return nil
-		}
-		for i, index := range positions {
-			fields[i] = ooxml.ExcelCell{}
-			if index <= len(cells) {
-				fields[i] = cells[index-1]
-			}
-		}
-		return visit(number, table.Sheet, positions, fields, format)
+	positions, err = workbook.TableCells(ctx, table, headers, run.store.area, func(number int, positions []int, fields []ooxml.ExcelCell) error {
+		return visit(workbook, number, table.Sheet, positions, fields, format)
 	})
-	if err == nil && len(positions) == 0 {
-		err = fmt.Errorf("target table header row is missing")
-	}
 	return table, positions, err
 }

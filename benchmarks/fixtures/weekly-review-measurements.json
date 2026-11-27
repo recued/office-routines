@@ -1,0 +1,475 @@
+{
+  "format": "officeroutines-weekly-review-measurements-v1",
+  "baseline": "Individual OfficeCLI edit commands",
+  "qualification_only": "One verified turn per route for each workload, with other turns retained below. These measurements exclude OfficeCLI batch.",
+  "workloads": [
+    {
+      "name": "one-workbook-two-edits",
+      "candidate": {
+        "version": "0.1.0-rc.17",
+        "source_sha256": "66f2ac623190ddb0698d61a5d44878aec6494966fb43b43e9b53f816c9eee2bd",
+        "binary_sha256": "f9dea9d3d206a573260eb83e9235f4b01ebbf088e18f7a6dc7b1f707a694240c"
+      },
+      "recued": {
+        "version": "26.11.26",
+        "sha256": "45c12e5b7256f45a6fdd6bb25bd1ebb10d22605220a09848f5eb5d67775420c1"
+      },
+      "officecli": {
+        "version": "1.0.163",
+        "sha256": "12bbe7c322a4114533bcc115e8ff6255917a35de0432c85111be534c82a9cbe1"
+      },
+      "model": {
+        "name": "qwen3.7-plus",
+        "thinking": "off"
+      },
+      "accepted": [
+        {
+          "lane": "officecli",
+          "office_tool_calls": 4,
+          "agent_tool_calls": 5,
+          "usage": {
+            "provider_calls": 6,
+            "input_tokens": 153260,
+            "output_tokens": 792,
+            "total_tokens": 154052,
+            "cache_read_input_tokens": 114560
+          },
+          "verification": {
+            "verified": true,
+            "source_identical": true,
+            "sha256": "7124137be8489a08080023fb19a7dce95e3b8b2d47b5c6b251bd666aa39c61f2",
+            "rows": [
+              [
+                "Branch",
+                "Amount",
+                "Review"
+              ],
+              [
+                "West",
+                240,
+                "Pending"
+              ],
+              [
+                "North",
+                125,
+                "Reviewed"
+              ],
+              [
+                "South",
+                375,
+                "Reviewed"
+              ]
+            ]
+          }
+        },
+        {
+          "lane": "recipe",
+          "office_tool_calls": 2,
+          "agent_tool_calls": 3,
+          "usage": {
+            "provider_calls": 4,
+            "input_tokens": 97287,
+            "output_tokens": 544,
+            "total_tokens": 97831,
+            "cache_read_input_tokens": 78336
+          },
+          "verification": {
+            "verified": true,
+            "source_identical": true,
+            "sha256": "2acbb8094b8ac03e53bf72c32730952ef0bc06927c00a43db4d891076c4925b6",
+            "rows": [
+              [
+                "Branch",
+                "Amount",
+                "Review"
+              ],
+              [
+                "West",
+                240,
+                "Pending"
+              ],
+              [
+                "North",
+                125,
+                "Reviewed"
+              ],
+              [
+                "South",
+                375,
+                "Reviewed"
+              ]
+            ]
+          }
+        }
+      ],
+      "attempts": [
+        {
+          "lane": "recipe",
+          "passed": false,
+          "office_tool_calls": 1,
+          "usage": {
+            "provider_calls": 3,
+            "input_tokens": 68669,
+            "output_tokens": 247,
+            "total_tokens": 68916,
+            "cache_read_input_tokens": 40832
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 1,
+          "usage": {
+            "provider_calls": 3,
+            "input_tokens": 66163,
+            "output_tokens": 363,
+            "total_tokens": 66526,
+            "cache_read_input_tokens": 58752
+          }
+        },
+        {
+          "lane": "recipe",
+          "passed": false,
+          "office_tool_calls": 2,
+          "usage": {
+            "provider_calls": 4,
+            "input_tokens": 93750,
+            "output_tokens": 496,
+            "total_tokens": 94246,
+            "cache_read_input_tokens": 63872
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 5,
+          "usage": {
+            "provider_calls": 4,
+            "input_tokens": 90908,
+            "output_tokens": 858,
+            "total_tokens": 91766,
+            "cache_read_input_tokens": 58752
+          }
+        },
+        {
+          "lane": "recipe",
+          "passed": false,
+          "office_tool_calls": 1,
+          "usage": {
+            "provider_calls": 3,
+            "input_tokens": 66132,
+            "output_tokens": 288,
+            "total_tokens": 66420,
+            "cache_read_input_tokens": 58752
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 1,
+          "usage": {
+            "provider_calls": 3,
+            "input_tokens": 69741,
+            "output_tokens": 331,
+            "total_tokens": 70072,
+            "cache_read_input_tokens": 58752
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": true,
+          "office_tool_calls": 4,
+          "usage": {
+            "provider_calls": 6,
+            "input_tokens": 153260,
+            "output_tokens": 792,
+            "total_tokens": 154052,
+            "cache_read_input_tokens": 114560
+          }
+        },
+        {
+          "lane": "recipe",
+          "passed": true,
+          "office_tool_calls": 2,
+          "usage": {
+            "provider_calls": 4,
+            "input_tokens": 97287,
+            "output_tokens": 544,
+            "total_tokens": 97831,
+            "cache_read_input_tokens": 78336
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 4,
+          "usage": {
+            "provider_calls": 6,
+            "input_tokens": 139379,
+            "output_tokens": 875,
+            "total_tokens": 140254,
+            "cache_read_input_tokens": 126592
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 5,
+          "usage": {
+            "provider_calls": 6,
+            "input_tokens": 138860,
+            "output_tokens": 913,
+            "total_tokens": 139773,
+            "cache_read_input_tokens": 83456
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 4,
+          "usage": {
+            "provider_calls": 6,
+            "input_tokens": 138180,
+            "output_tokens": 828,
+            "total_tokens": 139008,
+            "cache_read_input_tokens": 125440
+          }
+        }
+      ],
+      "total_qualification_tokens": 1128864
+    },
+    {
+      "name": "two-workbooks-six-edits",
+      "candidate": {
+        "version": "0.1.0-rc.17",
+        "source_sha256": "66f2ac623190ddb0698d61a5d44878aec6494966fb43b43e9b53f816c9eee2bd",
+        "binary_sha256": "f9dea9d3d206a573260eb83e9235f4b01ebbf088e18f7a6dc7b1f707a694240c"
+      },
+      "recued": {
+        "version": "26.11.26",
+        "sha256": "45c12e5b7256f45a6fdd6bb25bd1ebb10d22605220a09848f5eb5d67775420c1"
+      },
+      "officecli": {
+        "version": "1.0.163",
+        "sha256": "12bbe7c322a4114533bcc115e8ff6255917a35de0432c85111be534c82a9cbe1"
+      },
+      "model": {
+        "name": "qwen3.7-plus",
+        "thinking": "off"
+      },
+      "accepted": [
+        {
+          "lane": "officecli",
+          "office_tool_calls": 10,
+          "agent_tool_calls": 12,
+          "usage": {
+            "provider_calls": 13,
+            "input_tokens": 321783,
+            "output_tokens": 2381,
+            "total_tokens": 324164,
+            "cache_read_input_tokens": 274176
+          },
+          "verification": {
+            "verified": true,
+            "source_identical": true,
+            "workbooks": [
+              {
+                "name": "week-1.xlsx",
+                "sha256": "2b7a0e186f528d1fcb54e33dcc0f438674f6ddcda8e6e42e83388167176d01cf",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ]
+              },
+              {
+                "name": "week-2.xlsx",
+                "sha256": "97487599963eb42d61701cfb7ba09f098e5134ed4f2a926149d1b4ec3ebce907",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "lane": "recipe",
+          "office_tool_calls": 2,
+          "agent_tool_calls": 3,
+          "usage": {
+            "provider_calls": 4,
+            "input_tokens": 97824,
+            "output_tokens": 569,
+            "total_tokens": 98393,
+            "cache_read_input_tokens": 63360
+          },
+          "verification": {
+            "verified": true,
+            "source_identical": true,
+            "workbooks": [
+              {
+                "name": "week-1.xlsx",
+                "sha256": "22d0b940763d8b63d0257b3434cc786d4609546307aa6028abed51d868089ae8",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ]
+              },
+              {
+                "name": "week-2.xlsx",
+                "sha256": "0b64a8080d1ea9630903faba5c572f2118398867f8262d32fac2bc8af5a568e8",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "attempts": [
+        {
+          "lane": "recipe",
+          "passed": true,
+          "office_tool_calls": 2,
+          "usage": {
+            "provider_calls": 4,
+            "input_tokens": 97824,
+            "output_tokens": 569,
+            "total_tokens": 98393,
+            "cache_read_input_tokens": 63360
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 5,
+          "usage": {
+            "provider_calls": 8,
+            "input_tokens": 203024,
+            "output_tokens": 1653,
+            "total_tokens": 204677,
+            "cache_read_input_tokens": 176640
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": false,
+          "office_tool_calls": 11,
+          "usage": {
+            "provider_calls": 12,
+            "input_tokens": 320555,
+            "output_tokens": 2229,
+            "total_tokens": 322784,
+            "cache_read_input_tokens": 291200
+          }
+        },
+        {
+          "lane": "officecli",
+          "passed": true,
+          "office_tool_calls": 10,
+          "usage": {
+            "provider_calls": 13,
+            "input_tokens": 321783,
+            "output_tokens": 2381,
+            "total_tokens": 324164,
+            "cache_read_input_tokens": 274176
+          }
+        }
+      ],
+      "total_qualification_tokens": 950018
+    }
+  ]
+}

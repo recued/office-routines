@@ -28,12 +28,15 @@ const (
 )
 
 type LivePatch struct {
-	Workbook string      `json:"workbook"`
-	Table    string      `json:"table"`
-	Version  LiveVersion `json:"version"`
-	Headers  []string    `json:"headers"`
-	Keys     []string    `json:"keys"`
-	Rows     [][]any     `json:"rows"`
+	Workbook         string      `json:"workbook"`
+	Table            string      `json:"table"`
+	Version          LiveVersion `json:"version"`
+	Headers          []string    `json:"headers"`
+	Keys             []string    `json:"keys"`
+	Rows             [][]any     `json:"rows"`
+	Mask             [][]bool    `json:"mask,omitempty"`
+	Preview          bool        `json:"preview,omitempty"`
+	RecipeDateSystem *int        `json:"recipe_date_system,omitempty"`
 }
 
 type LiveWrite struct {

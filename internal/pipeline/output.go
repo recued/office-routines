@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/data"
 )
 
 type splitFile struct {
@@ -30,7 +30,7 @@ func (run *engine) export(ctx context.Context, inputs, stage string, output Outp
 		return 0, 0, err
 	}
 	if output.Update != nil {
-		rows, err := run.patchWorkbook(ctx, table, inputs, stage, output)
+		rows, err := run.patchWorkbook(ctx, table, inputs, stage, output, nil)
 		return 1, rows, err
 	}
 	if len(output.SplitBy) == 0 {

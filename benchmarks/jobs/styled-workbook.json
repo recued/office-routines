@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [{
+    "name": "patch",
+    "files": [{"path": "patch.csv"}],
+    "columns": [
+      {"name": "item", "type": "text"},
+      {"name": "amount", "type": "integer"}
+    ]
+  }],
+  "outputs": [{
+    "table": "patch",
+    "file": "patched.xlsx",
+    "update": {
+      "path": "styled-template.xlsx",
+      "sheet": "Synthetic",
+      "table": "Editable",
+      "keys": ["item"],
+      "columns": {"item": "Item", "amount": "Amount"}
+    }
+  }]
+}

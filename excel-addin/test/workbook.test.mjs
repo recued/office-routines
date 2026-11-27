@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { UnverifiedWrite, WorkbookAdapter } from '../dist/excel.js';
+import { recordedChanges } from '../dist/recipes.js';
 
 // Implements the Office proxies this adapter uses. Mutations become visible
 // on sync, so the assertions exercise the adapter's separate readback step.
@@ -14,7 +15,7 @@ function workbook() {
     const events = new Map();
     const event = (name) => ({ add: (callback) => { events.set(name, callback); } });
     const formulas = new Set(['1,3', '2,3', '3,3']);
-    const state = { data, changes: 0, afterWrite: null, fire: (name) => events.get(name)() };
+    const state = { data, changes: 0, afterWrite: null, epoch: 1900, formats: new Map(), fire: (name) => events.get(name)() };
     globalThis.Office = { context: { requirements: { isSetSupported: () => true } } };
     globalThis.Excel = {
         run: async (callback) => {
@@ -27,15 +28,23 @@ function workbook() {
                     return this.values.map((row) => row.map((value) => value === null ? 'Empty' :
                         typeof value === 'boolean' ? 'Boolean' : typeof value === 'number' ? 'Double' : 'String'));
                 },
+                get formulas() {
+                    return this.values.map((fields, offset) => fields.map((value, position) =>
+                        formulas.has(`${row + offset},${column + position}`) ? '=100' : value));
+                },
+                get numberFormat() {
+                    return this.values.map((fields, offset) => fields.map((_, position) =>
+                        state.formats.get(`${row + offset},${column + position}`) ?? 'General'));
+                },
                 getSpecialCellsOrNullObject(kind) {
                     assert.equal(kind, 'Formulas');
-                    const count = height;
-                    return { get isNullObject() {
-                        for (let r = row; r < row + count; r++) {
-                            for (let c = column; c < column + width; c++) if (formulas.has(`${r},${c}`)) return false;
+                    const items = [];
+                    for (let r = row; r < row + height; r++) {
+                        for (let c = column; c < column + width; c++) {
+                            if (formulas.has(`${r},${c}`)) items.push({ rowIndex: r, columnIndex: c, rowCount: 1, columnCount: 1 });
                         }
-                        return true;
-                    } };
+                    }
+                    return { isNullObject: items.length === 0, areas: { load() {}, items } };
                 },
                 set valuesAsJson(values) {
                     edits.push(() => {
@@ -60,6 +69,7 @@ function workbook() {
             return callback({
                 workbook: {
                     readOnly: false, load() {},
+                    functions: { date: () => ({ value: state.epoch === 1900 ? 36526 : 35064, load() {} }) },
                     worksheets: {
                         onChanged: event('change'), onCalculated: event('calculate'),
                         onAdded: event('addSheet'), onDeleted: event('deleteSheet'),
@@ -106,6 +116,21 @@ test('snapshots exclude totals, retain raw values, and fail if calculation inval
     assert.deepEqual(invalidations, [1, 2]);
 });
 
+test('the live date guard rejects a mismatched epoch and legacy numeric dates before a write', async () => {
+    const excel = workbook();
+    const adapter = new WorkbookAdapter(() => {});
+    excel.formats.set('1,1', 'yyyy-mm-dd');
+    const patch = { table: 'Current', headers: ['SKU', 'Amount'], keys: ['SKU'], rows: [['0010', 46082]] };
+    const before = await adapter.recordTable('Current');
+    assert.equal(before.dateSystem, 1900);
+    excel.epoch = 1904;
+    assert.equal((await adapter.recordTable('Current')).dateSystem, 1904);
+    await assert.rejects(adapter.patch({ ...patch, preview: true, recipe_date_system: 1900 }, 0), /source date system 1900.*1904/);
+    await assert.rejects(adapter.patch({ ...patch, recipe_date_system: 0 }, 0), /date_system.*numeric dates/);
+    assert.equal(excel.changes, 0);
+    assert.equal((await adapter.patch({ ...patch, recipe_date_system: 1904 }, 0)).cells, 1);
+});
+
 test('keyed edits preserve other rows and formulas and verify typed literal values', async () => {
     const excel = workbook();
     const adapter = new WorkbookAdapter(() => {});
@@ -114,6 +139,9 @@ test('keyed edits preserve other rows and formulas and verify typed literal valu
         table: 'Current', headers: ['Note', 'SKU', 'Amount'], keys: ['SKU'],
         rows: [['=literal', 'B-05', 0.55]],
     };
+    const pathChanged = new Error('The selected workbook changed paths.');
+    await assert.rejects(adapter.patch(patch, 0, async () => { throw pathChanged; }), pathChanged);
+    assert.equal(excel.changes, 0);
     assert.deepEqual(await adapter.patch(patch, 0), { revision: 1, rows: 1, cells: 2, office_syncs: 5 });
     assert.deepEqual(excel.data.slice(1), [
         ['0010', 0.1, 'Before', 100], ['B-05', 0.55, '=literal', 200], ['Total', 0.3, '', 300],
@@ -143,4 +171,31 @@ test('snapshots cross more than one Excel range read in row order', async () => 
     assert.deepEqual(sizes, [512, 512, 78]);
     assert.deepEqual(seen, ['0010', 'B-05', ...extra.map(([key]) => key)]);
     assert.equal(result.office_syncs, 5);
+});
+
+test('recorded pastes and clears replay on reordered rows without filling untouched cells', async () => {
+    const excel = workbook();
+    const adapter = new WorkbookAdapter(() => {});
+    const before = await adapter.recordTable('Current');
+    excel.data[1][1] = 0.75;
+    excel.data[1][2] = '=literal';
+    excel.data[2][2] = null;
+    const after = await adapter.recordTable('Current');
+    assert.deepEqual(recordedChanges(before, after, 'SKU'), [
+        { row: '0010', column: 'Amount', before: 0.1, value: 0.75 },
+        { row: '0010', column: 'Note', before: 'Before', value: '=literal' },
+        { row: 'B-05', column: 'Note', before: 'Keep', value: null },
+    ]);
+    const reversed = { ...after, rows: [...after.rows].reverse() };
+    assert.deepEqual(recordedChanges(before, reversed, 'SKU'), recordedChanges(before, after, 'SKU'));
+    assert.throws(() => recordedChanges(before, { ...after, rows: [['new-key', ...after.rows[0].slice(1)], after.rows[1]] }, 'SKU'), /row key changed/);
+    excel.data[1][1] = 0.1;
+    excel.data[1][2] = 'Before';
+    excel.data[2][2] = 'Keep';
+    const patch = { table: 'Current', keys: ['SKU'], headers: ['SKU', 'Amount', 'Note'],
+        rows: [['B-05', null, null], ['0010', 0.75, '=literal']], mask: [[false, false, true], [false, true, true]] };
+    assert.equal((await adapter.patch({ ...patch, preview: true }, 0)).cells, 3);
+    assert.equal(excel.changes, 0);
+    assert.equal((await adapter.patch(patch, 0)).cells, 3);
+    assert.deepEqual(excel.data.slice(1, 3), [['0010', 0.75, '=literal', 100], ['B-05', 0.2, null, 200]]);
 });

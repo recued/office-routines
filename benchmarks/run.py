@@ -384,7 +384,7 @@ def executable(name):
 
 
 def timed_attempt(lane, task, case, round_number, command, inputs, output, fixture, env, rss):
-    cli = OfficeCLI(env["OFFICERELAY_OFFICECLI"], env)
+    cli = OfficeCLI(env["OFRT_OFFICECLI"], env)
     before = hashes(inputs)
     attempt = {"lane": lane, "task": task, "case": case, "round": round_number,
                "input_hashes": before, "exit_passed": False, "artifact_passed": False}
@@ -430,8 +430,8 @@ def main():
     parser.add_argument("--task", choices=TASKS)
     parser.add_argument("--case", choices=CASES)
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--officecli", default=os.environ.get("OFFICERELAY_OFFICECLI", "officecli"))
-    parser.add_argument("--candidate", help="Executable benchmark adapter for OfficeRelay")
+    parser.add_argument("--officecli", default=os.environ.get("OFRT_OFFICECLI", "officecli"))
+    parser.add_argument("--candidate", help="Executable benchmark adapter for OfficeRoutines")
     parser.add_argument("--sample-rss", action="store_true", help="Sample benchmark process-tree RSS with psutil")
     parser.add_argument("--out", type=Path, help="Path for the JSON receipt")
     args = parser.parse_args()
@@ -439,7 +439,7 @@ def main():
         parser.error("--rounds must be positive")
     candidate = executable(args.candidate) if args.candidate else None
     officecli = executable(args.officecli)
-    env = dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFFICERELAY_OFFICECLI=officecli)
+    env = dict(os.environ, OFFICECLI_NO_AUTO_RESIDENT="1", OFRT_OFFICECLI=officecli)
     fixture_bytes = FIXTURE.read_bytes()
     fixtures = json.loads(fixture_bytes)
     cli = OfficeCLI(officecli, env)
@@ -461,12 +461,12 @@ def main():
 
         rss = PeakRSS
         receipt["rss_interval_ms"] = INTERVAL_MS
-    if candidate and Path(candidate).resolve() == FIXTURE.parent.parent / "relay.py":
-        binary_name = "officerelay.exe" if os.name == "nt" else "officerelay"
-        binary = executable(env.get("OFFICERELAY_BINARY", str(FIXTURE.parents[2] / "bin" / binary_name)))
-        env["OFFICERELAY_BINARY"] = binary
+    if candidate and Path(candidate).resolve() == FIXTURE.parent.parent / "ofrt.py":
+        binary_name = "ofrt.exe" if os.name == "nt" else "ofrt"
+        binary = executable(env.get("OFRT_BINARY", str(FIXTURE.parents[2] / "bin" / binary_name)))
+        env["OFRT_BINARY"] = binary
         receipt["candidate"]["officerelay_sha256"] = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
-    with tempfile.TemporaryDirectory(prefix="officerelay-bench-") as temp:
+    with tempfile.TemporaryDirectory(prefix="ofrt-bench-") as temp:
         root = Path(temp)
         for task in (args.task,) if args.task else TASKS:
             for case in (args.case,) if args.case else CASES:
@@ -475,7 +475,7 @@ def main():
                 orig.parent.mkdir(parents=True)
                 prepare(cli, task, fixture, orig)
                 for round_number in range(1, args.rounds + 1):
-                    lanes = ["officecli", "officerelay"] if candidate else ["officecli"]
+                    lanes = ["officecli", "officeroutines"] if candidate else ["officecli"]
                     if round_number % 2 == 0:
                         lanes.reverse()
                     for lane in lanes:

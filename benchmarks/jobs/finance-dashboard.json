@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "kind": "pipeline",
+  "sources": [{
+    "name": "accounts",
+    "columns": [
+      {"name": "metric", "type": "text"},
+      {"name": "amount", "type": "decimal", "scale": 2}
+    ],
+    "files": [
+      {"path": "finance.xlsx", "sheet": "ОДР по направлениям", "columns": {"metric": "Показатель", "amount": "Начислено"}},
+      {"path": "finance.xlsx", "sheet": "ОДДС", "columns": {"metric": "Статья", "amount": "Сальдо"}},
+      {"path": "finance.xlsx", "sheet": "БАЛАНС", "columns": {"metric": "Группа", "amount": "Остаток"}}
+    ]
+  }],
+  "steps": [{
+    "name": "totals",
+    "op": "group",
+    "input": "accounts",
+    "by": ["metric"],
+    "totals": [{"op": "sum", "name": "total", "column": "amount"}]
+  }],
+  "outputs": [{
+    "table": "totals",
+    "file": "dashboard.xlsx",
+    "update": {
+      "path": "dashboard-template.xlsx",
+      "sheet": "Отчёт",
+      "table": "FinanceTotals",
+      "keys": ["metric"],
+      "columns": {"metric": "Показатель", "total": "Сумма"}
+    }
+  }]
+}

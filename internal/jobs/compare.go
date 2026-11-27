@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"officerelay/internal/data"
+	"officeroutines/internal/data"
 )
 
 const maxExcelInteger int64 = 999_999_999_999_999

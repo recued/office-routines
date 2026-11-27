@@ -14,8 +14,8 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"officerelay/internal/data"
-	"officerelay/internal/ooxml"
+	"officeroutines/internal/data"
+	"officeroutines/internal/ooxml"
 )
 
 func TestPipelineCombinesFilesAndSpillsWithTheSameResults(t *testing.T) {
@@ -89,7 +89,7 @@ func TestPipelineCombinesFilesAndSpillsWithTheSameResults(t *testing.T) {
 			} else if result.Storage != "memory" || result.DiskBytes != 0 || result.SourceReads != 4 {
 				t.Fatalf("expected an in-memory workspace: %+v", result)
 			}
-			temps, err := filepath.Glob(filepath.Join(output, ".officerelay-data-*"))
+			temps, err := filepath.Glob(filepath.Join(output, ".ofrt-data-*"))
 			if err != nil || len(temps) != 0 {
 				t.Fatalf("staging database was retained: %v, %v", temps, err)
 			}
@@ -123,11 +123,11 @@ func TestDiskQuotaAndExactDecimalRejection(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("partial result or staging file remained: %v, %v", entries, err)
 	}
-	if _, err := scaledInteger("9.999", 2); err == nil {
+	if _, err := data.ScaledInteger("9.999", 2); err == nil {
 		t.Fatal("an inexact amount was accepted")
 	}
-	negative, err := scaledInteger("-92233720368547758.08", 2)
-	if err != nil || decimalText(negative, 2) != "-92233720368547758.08" {
+	negative, err := data.ScaledInteger("-92233720368547758.08", 2)
+	if err != nil || data.DecimalText(negative, 2) != "-92233720368547758.08" {
 		t.Fatalf("minimum decimal did not round-trip: %v", err)
 	}
 }

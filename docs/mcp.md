@@ -1,0 +1,215 @@
+# Use OfficeRoutines with Recued or another AI agent
+
+Choose a connection based on where the MCP client runs. For Recued, use
+the location of the Recued server.
+
+| Where the client runs | How to connect |
+| --- | --- |
+| Recued and OfficeRoutines on the same computer | [Set up local stdio in Recued](#connect-to-recued) |
+| Another MCP client on the same computer | [Set up local stdio in that client](#connect-to-another-local-mcp-client) |
+| On another computer | [Connect over HTTPS](#connect-a-remote-mcp-client) |
+
+Use file paths from the computer running `ofrt`. You can run saved-file
+jobs and recipes with Office closed. To edit an open file, connect its
+Office add-in pane and give `ofrt` the companion connection file.
+[Set up live editing](#use-a-connected-office-document)
+
+## Connect to Recued
+
+Install `ofrt` and OfficeCLI on the Recued server's computer, then run
+`ofrt job doctor` there. For a Recued service or login item, OfficeCLI
+must be in the service's PATH or a standard install location.
+[Set up your Recued server](https://recued.com/get-started)
+
+1. In Recued, open **Settings → Connections** and add an
+   **MCP — stdio (subprocess)** connection.
+2. Enter the connection settings.
+
+   | Field | Value |
+   | --- | --- |
+   | **Name** | `officeroutines` |
+   | **Display Name** | `OfficeRoutines` |
+   | **Command** | The full path to `ofrt` or `ofrt.exe` on the Recued server |
+   | **Arguments (JSON array)** | `["job", "mcp"]` |
+
+3. Save the connection and review the tools. [Review tools in Recued](#review-tools-in-recued)
+
+## Connect to another local MCP client
+
+In a client that uses an `mcpServers` JSON configuration, add an entry like
+this. Replace the paths with those on the machine running the client.
+
+```json
+{
+  "mcpServers": {
+    "officeroutines": {
+      "command": "/full/path/to/ofrt",
+      "args": ["job", "mcp"],
+      "env": {
+        "OFRT_OFFICECLI": "/full/path/to/officecli"
+      }
+    }
+  }
+}
+```
+
+In a setup form, select **stdio**. Use the executable path as the command
+and enter `job` and `mcp` as separate arguments. In JSON, escape Windows
+backslashes as in `"C:\\Tools\\OfficeRoutines\\ofrt.exe"`.
+
+`OFRT_OFFICECLI` is optional when `ofrt job doctor` finds the executable.
+If you also use `officecli mcp`, give it its own client entry.
+
+OfficeRoutines and OfficeCLI run under the local account that starts
+`ofrt`. The default recipe library belongs to that account. To select
+another library, add `--recipes` and its absolute path to the arguments.
+
+## Connect a remote MCP client
+
+Start the listener on the computer with the Office files. Use a private
+network or VPN address that the agent can reach. For saved-file access,
+pass `--allow-folder` once per directory you want the agent to use. Include
+the job JSON, data and templates, and the parent directory for results.
+Leave the list empty for access to connected documents and the configured
+recipe library only. Local stdio can also use `--allow-folder` to opt in.
+For an open document, add the local companion connection file to the
+command. [Set up live editing](#use-a-connected-office-document)
+
+### Import a private HTTPS connection in Recued
+
+Use this option with a Recued build that shows **Import MCP setup file**
+in **Connections**. Recued 26.11.26 supports local stdio and the trusted
+certificate option below. [Use a certificate your agent already trusts](#use-a-certificate-your-agent-already-trusts)
+
+1. Substitute an address reachable by the Recued server. Choose a new
+   profile directory on first use.
+
+   ```sh
+   ofrt job mcp --listen 192.168.1.20:8443 \
+     --endpoint https://192.168.1.20:8443/mcp \
+     --private-https "$HOME/.config/OfficeRoutines/mcp" \
+     --allow-folder "$HOME/OfficeJobs"
+   ```
+
+2. In the Recued Webclient, open **Settings → Connections** and add
+   **MCP → Server-Sent Events**.
+3. Choose **Import MCP setup file** and select the
+   `office-routines-mcp.json` file at the path printed by `ofrt`. Check
+   the address and certificate trust, then save. [Review tools in Recued](#review-tools-in-recued)
+
+The setup file contains the bearer token and public CA certificate.
+Keep it private. Reuse the profile directory across restarts so
+OfficeRoutines renews the server certificate under the same CA. Recued
+saves that trust for the connection when you import the file.
+
+### Use a certificate your agent already trusts
+
+For an existing certificate or a different MCP client, use a TLS
+certificate trusted by that client for the hostname in its URL. Bind
+the listener to the host's interface address.
+
+```sh
+(umask 077 && openssl rand -hex 32 > ofrt-mcp.token)
+ofrt job mcp --listen 192.168.1.20:8443 \
+  --cert /path/to/fullchain.pem --key /path/to/privkey.pem \
+  --token-file ./ofrt-mcp.token \
+  --allow-folder "$HOME/OfficeJobs"
+```
+
+Use your own hostname in `https://office.example.com:8443/mcp`. Set the
+client to **Streamable HTTP** and supply the contents of
+`ofrt-mcp.token` as the bearer credential. It sends
+`Authorization: Bearer <token>` on each request.
+
+For Recued, choose **MCP → Server-Sent Events** in **Settings → Connections**.
+Enter the address in **Endpoint URL**, choose **Bearer token** as the
+**Auth Type**, and paste the token in **Bearer Token**. The Recued server
+uses its own certificate trust for the HTTPS connection.
+
+The bearer token grants access to the configured recipe library, connected
+documents available to the service, and saved files in its allowed folders.
+Keep the token file private. Restart the listener with a new token file to
+rotate it.
+
+### Use an HTTPS reverse proxy
+
+Bind `ofrt` to `127.0.0.1:8443` with `--token-file` for a plain HTTP
+backend. Configure the proxy to serve HTTPS and forward `/mcp` and
+`Authorization`, using the loopback backend's `Host` header. The
+endpoint accepts server-to-server requests and rejects requests carrying
+an `Origin` header. Pass `--allow-folder` for the saved files this client
+should be able to use. [Streamable HTTP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
+
+## Review tools in Recued
+
+For recipe replay in your own Chat, choose **+Write** and **You only** in
+the tool review and save it. In the generated pack, open
+**Packs → Access → Self (you)** and enable recipe discovery and apply.
+Approve the write when Recued asks.
+
+### Try a recipe in Chat
+
+Prepare the sample workbooks and point the MCP process at the example
+library with `--recipes /full/path/to/office-example/recipes`. Use full
+paths on the OfficeRoutines host and choose a new results folder.
+[Prepare the weekly sales example](getting-started.md#replay-the-weekly-sales-example)
+
+> Use the `officeroutines` connection to find the weekly sales review
+> recipe. Apply it to `/full/path/to/office-example/week-2.xlsx` and save
+> a verified copy in `/full/path/to/office-example/recued-results`.
+
+The result gives the output path and two checked edits. In the copy,
+North and South should show **Reviewed** and West should show **Pending**.
+
+## Discover and run routines
+
+| Tool | Use |
+| --- | --- |
+| `officeroutines_list_recipes` | Discover recipes by name, description, Office app, and required parameters. |
+| `officeroutines_read_recipe` | Pass `name` to return the recorded edits as importable recipe JSON. |
+| `officeroutines_apply_recipe` | Pass `name`, a list of saved `files`, and a new `output` directory. Add `preview: true` to check targets before writing. Pass named values in `parameters` when a recipe requires them. |
+| `officeroutines_read_recipe_run` | Pass `run_id` to recover the stored outcome and look up the result directory or target. |
+| `officeroutines_run_job` | Pass the path to a saved job in `job_path`. Override its inputs with `input_directory` and destination with `output_path` as needed. |
+
+For a saved-file replay, pass these arguments to
+`officeroutines_apply_recipe`. Choose a new output directory under an
+existing parent. MCP saved-file replay creates verified copies. Use
+the CLI's `job apply --in-place` for a single closed workbook that you
+intend to replace.
+
+```json
+{
+  "name": "weekly-review",
+  "files": ["/full/path/to/office-example/week-2.xlsx"],
+  "output": "/full/path/to/office-example/agent-results",
+  "run_id": "weekly-review-first-run"
+}
+```
+
+Give every write its own `run_id`. If you lose the reply, pass the same
+ID to `officeroutines_read_recipe_run` using the same recipe library.
+The stored outcome shows whether the run verified, failed, or remains
+unconfirmed. A repeated ID blocks a second write. For an unconfirmed run,
+inspect the target or output folder before retrying.
+
+## Use a connected Office document
+
+1. Run `ofrt` MCP and the Office companion on the same computer. Open the
+   document and connect its add-in pane.
+   [Excel setup](live-excel.md#build-and-connect) · [Word and PowerPoint setup](live-documents.md)
+2. Add `--excel /path/to/office-connection.json` to the MCP startup
+   arguments. Use the private connection file from the local companion.
+   The remote MCP setup file is the one you import into Recued.
+3. In the recipe tool call, pass the connected file's path or alias as
+   `workbook` for Excel or `document` for Word and PowerPoint. Save the
+   verified edits in Office.
+
+## Repeat a data job from one connection
+
+The MCP process keeps a 16 MiB cache of parsed projections from small
+saved inputs. It checks input contents and the requested worksheet,
+table, and headers before reusing a projection. Source snapshots and
+cache entries are individually limited to 2 MiB. Set `--cache-bytes 0`
+when launching the server to disable the cache, or pass `fresh: true`
+to `officeroutines_run_job` to parse the inputs again for one run.
+Job receipts report `saved_snapshots`, `source_reads`, and `cache_hits`.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Adapt the implemented OfficeRelay jobs to the benchmark interface."""
+"""Adapt the implemented OfficeRoutines jobs to the benchmark interface."""
 
 import argparse
 import os
@@ -17,8 +17,8 @@ def main():
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    binary_name = "officerelay.exe" if os.name == "nt" else "officerelay"
-    binary = os.environ.get("OFFICERELAY_BINARY", str(ROOT.parent / "bin" / binary_name))
+    binary_name = "ofrt.exe" if os.name == "nt" else "ofrt"
+    binary = os.environ.get("OFRT_BINARY", str(ROOT.parent / "bin" / binary_name))
     output = args.output
     if args.task == "compare-exports":
         args.output.mkdir()

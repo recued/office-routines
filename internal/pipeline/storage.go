@@ -14,7 +14,7 @@ import (
 	sqlite "github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
 	"github.com/ncruces/go-sqlite3/vfs"
-	"officerelay/internal/staging"
+	"officeroutines/internal/staging"
 )
 
 const (
@@ -66,7 +66,7 @@ type workspace struct {
 var workspaceNumber atomic.Uint64
 
 func openWorkspace(ctx context.Context, area *staging.Area, options Storage) (*workspace, error) {
-	name := "officerelay-" + strconv.FormatUint(workspaceNumber.Add(1), 10)
+	name := "ofrt-" + strconv.FormatUint(workspaceNumber.Add(1), 10)
 	vfs.Register(name, workspaceVFS{area: area})
 	store := &workspace{options: options, area: area, vfsName: name, disk: options.Mode == "disk"}
 	db, conn, err := store.connect(ctx, store.disk)

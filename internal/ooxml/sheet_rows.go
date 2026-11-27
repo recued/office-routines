@@ -13,7 +13,7 @@ import (
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/net/html/charset"
 
-	"officerelay/internal/staging"
+	"officeroutines/internal/staging"
 )
 
 type xmlRecords struct {
@@ -124,19 +124,29 @@ type excelRow struct {
 }
 
 type serializedCell struct {
-	Address string     `xml:"r,attr"`
-	Type    string     `xml:"t,attr"`
-	Style   int        `xml:"s,attr"`
-	Value   string     `xml:"v"`
-	Inline  *excelText `xml:"is"`
-	Formula *string    `xml:"f"`
+	Address       string        `xml:"r,attr"`
+	Type          string        `xml:"t,attr"`
+	Style         int           `xml:"s,attr"`
+	ValueMetadata int           `xml:"vm,attr"`
+	Value         string        `xml:"v"`
+	Inline        *excelText    `xml:"is"`
+	Formula       *savedFormula `xml:"f"`
+}
+
+type savedFormula struct {
+	Text string `xml:",chardata"`
+	Type string `xml:"t,attr"`
+	Ref  string `xml:"ref,attr"`
 }
 
 type ExcelCell struct {
-	Value   string
-	Type    string
-	Style   int
-	Formula *string
+	Value         string
+	Type          string
+	Style         int
+	ValueMetadata int
+	Formula       *string
+	FormulaType   string
+	FormulaRef    string
 }
 
 // Rows streams one worksheet and emits blank rows for gaps in its coordinates.
@@ -270,7 +280,12 @@ func (book *Workbook) rowCells(ctx context.Context, row excelRow, area *staging.
 		if bytes > staging.RecordBytes {
 			return fmt.Errorf("expanded Excel row exceeds %d bytes", staging.RecordBytes)
 		}
-		visit(column, ExcelCell{Value: value, Type: cell.Type, Style: cell.Style, Formula: cell.Formula})
+		result := ExcelCell{Value: value, Type: cell.Type, Style: cell.Style, ValueMetadata: cell.ValueMetadata}
+		if cell.Formula != nil {
+			result.Formula = &cell.Formula.Text
+			result.FormulaType, result.FormulaRef = cell.Formula.Type, cell.Formula.Ref
+		}
+		visit(column, result)
 	}
 	return nil
 }
