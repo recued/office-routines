@@ -24,10 +24,10 @@ const (
 )
 
 type Request struct {
-	File     string    `json:"file" jsonschema:"Full path to a saved Office file, or the path or alias of a connected workbook for the live backend"`
-	Backend  string    `json:"backend,omitempty" jsonschema:"saved (default) or live for an open Excel workbook"`
+	File     string    `json:"file" jsonschema:"Full path to a saved Office file, or the path or alias of a connected document for the live backend"`
+	Backend  string    `json:"backend,omitempty" jsonschema:"saved (default) or live for a connected Office document"`
 	RunID    string    `json:"run_id,omitempty" jsonschema:"Unique ID used to recover the outcome after a disconnect"`
-	Commands []Command `json:"commands" jsonschema:"Ordered commands for one document. Live supports get and set of cell values"`
+	Commands []Command `json:"commands" jsonschema:"Ordered commands for one document. Use officeroutines_help to discover live operations"`
 }
 
 type Command struct {
@@ -92,19 +92,15 @@ func (request *Request) Validate() error {
 	if body, err := json.Marshal(request); err != nil || len(body) > MaxBytes {
 		return fmt.Errorf("the document batch exceeds %d bytes or contains invalid values", MaxBytes)
 	}
-	cells := 0
 	for i, cmd := range request.Commands {
 		if _, err := cmd.officeCommand(); err != nil {
 			return fmt.Errorf("batch command %d: %w", i+1, err)
 		}
 		if request.Backend == "live" {
-			size, err := cmd.liveCells()
-			if err != nil {
-				return fmt.Errorf("batch command %d: %w", i+1, err)
-			}
-			cells += size
-			if cells > MaxCells {
-				return fmt.Errorf("live batches may address at most %d cells in total", MaxCells)
+			switch cmd.Command {
+			case "get", "set", "view", "query":
+			default:
+				return fmt.Errorf("batch command %d: live documents support get, set, view, and query", i+1)
 			}
 		}
 	}

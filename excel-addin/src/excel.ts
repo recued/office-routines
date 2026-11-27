@@ -30,14 +30,14 @@ export interface Patch {
     recipe_date_system?: DateSystem | 0;
 }
 
-export interface DocumentBatchCommand {
-    command: 'get' | 'set';
-    path: string;
-    props?: { name: string; value?: string; number?: number; boolean?: boolean }[];
-}
+export type DocumentBatchCommand =
+    { command: 'get'; path?: string } |
+    { command: 'set'; path: string; props: { name: string; value?: string; number?: number; boolean?: boolean }[] } |
+    { command: 'view'; mode?: string } |
+    { command: 'query'; selector: string };
 
 interface BatchRange {
-    command: DocumentBatchCommand;
+    command: Extract<DocumentBatchCommand, { command: 'get' | 'set' }>;
     sheet: string;
     row: number;
     column: number;
@@ -55,7 +55,7 @@ interface BatchCell {
     touched: boolean;
 }
 
-interface BatchOutcome {
+export interface BatchOutcome {
     status: 'verified' | 'failed' | 'rolled_back' | 'unconfirmed';
     failed_step?: number;
     message?: string;
@@ -80,6 +80,44 @@ interface Update {
 const cellsPerRead = 2048;
 
 export class UnverifiedWrite extends Error {}
+
+export function matchesDocumentSelector(selector: string, element: { type: string; name: string }) {
+    return selector === element.type || selector === `${element.type}[name=${element.name}]`;
+}
+
+function isRangeCommand(command: DocumentBatchCommand): command is BatchRange['command'] {
+    return command.command === 'set' || command.command === 'get' && !!command.path && command.path !== '/';
+}
+
+async function workbookOverview(command: DocumentBatchCommand, guard: () => Promise<void>) {
+    return Excel.run(async (context) => {
+        const { worksheets, tables } = context.workbook;
+        const sheetCount = worksheets.getCount();
+        const tableCount = tables.getCount();
+        await context.sync();
+        if (sheetCount.value + tableCount.value > 1000) {
+            throw new Error('The workbook outline exceeds 1000 sheets and tables. Read a known range by path.');
+        }
+        worksheets.load('items/name');
+        tables.load('items/name');
+        await context.sync();
+        const positions = tables.items.map((table) => ({
+            name: table.name,
+            sheet: table.worksheet.load('name'),
+            range: table.getRange().load('address'),
+        }));
+        if (positions.length) await context.sync();
+        await guard();
+        const sheets = worksheets.items.map(({ name }) => ({ type: 'sheet', name, range_path_prefix: `/${name}/` }));
+        const tableEntries = positions.map(({ name, sheet, range }) => ({
+            type: 'table', name, sheet: sheet.name, path: `/${sheet.name}/${range.address.slice(range.address.lastIndexOf('!') + 1)}`,
+        }));
+        if (command.command === 'query') {
+            return { matches: [...sheets, ...tableEntries].filter((element) => matchesDocumentSelector(command.selector, element)) };
+        }
+        return { app: 'excel', sheets, tables: tableEntries };
+    });
+}
 
 function tableProperties(table: Excel.Table) {
     table.load(['id', 'showHeaders']);
@@ -298,8 +336,8 @@ export class WorkbookAdapter {
 
     async documentBatch(commands: DocumentBatchCommand[], expectedRevision: number, checkWorkbook: () => Promise<void>, maxBytes: number): Promise<BatchOutcome> {
         this.requireRevision(expectedRevision);
-        if (!Office.context.requirements.isSetSupported('ExcelApi', '1.16')) {
-            throw new Error('Live document batches require ExcelApi 1.16.');
+        if (commands.some(isRangeCommand) && !Office.context.requirements.isSetSupported('ExcelApi', '1.16')) {
+            throw new Error('Live cell reads and writes require ExcelApi 1.16.');
         }
         const structure = this.#structureRevision;
         const check = async () => {
@@ -311,11 +349,12 @@ export class WorkbookAdapter {
         let step = 0;
         const results: unknown[] = [];
         try {
-            const ranges = await Excel.run(async (context): Promise<BatchRange[]> => {
+            const ranges = await Excel.run(async (context): Promise<(BatchRange | undefined)[]> => {
                 const book = context.workbook;
                 book.load('readOnly');
                 const plan = commands.map((command) => {
-                    const [, sheetName, address] = command.path.split('/');
+                    if (!isRangeCommand(command)) return;
+                    const [, sheetName, address] = command.path!.split('/');
                     const sheet = book.worksheets.getItem(sheetName);
                     sheet.load('id');
                     const range = sheet.getRange(address);
@@ -329,8 +368,10 @@ export class WorkbookAdapter {
                 if (book.readOnly && commands.some((command) => command.command === 'set')) {
                     throw new Error('The workbook is read-only.');
                 }
-                return plan.map(({ command, sheet, range, formulas }, index) => {
+                return plan.map((entry, index) => {
+                    if (!entry) return;
                     step = index + 1;
+                    const { command, sheet, range, formulas } = entry;
                     if (formulas) {
                         if (!formulas.isNullObject) throw new Error('Live set cannot replace a formula.');
                         range.valuesAsJson.forEach((row, r) => row.forEach((value, c) => {
@@ -349,7 +390,7 @@ export class WorkbookAdapter {
             });
             for (const [index, target] of ranges.entries()) {
                 step = index + 1;
-                const result = await Excel.run(async (context) => {
+                const result = target ? await Excel.run(async (context) => {
                     const sheet = context.workbook.worksheets.getItem(target.sheet);
                     const range = sheet.getRangeByIndexes(target.row, target.column, target.rows, target.columns);
                     const formulas = loadCellStates(range);
@@ -364,7 +405,7 @@ export class WorkbookAdapter {
                         if (cell.current !== plainCell(value)) throw new Error('A cell changed outside the batch.');
                         return cell;
                     }));
-                    const prop = target.command.props![0];
+                    const prop = target.command.props[0];
                     const value = prop.value === '' ? null : (prop.value ?? prop.number ?? prop.boolean!);
                     const typed = excelValue(value);
                     const changed = cells.flat().filter((cell) => cell.current !== value);
@@ -391,7 +432,7 @@ export class WorkbookAdapter {
                         }
                     }
                     return { path: target.command.path, cells: target.rows * target.columns };
-                });
+                }) : await workbookOverview(commands[index], check);
                 results.push(result);
                 if (new TextEncoder().encode(JSON.stringify(results)).length > maxBytes) {
                     throw new Error('The batch result exceeds the response size limit.');

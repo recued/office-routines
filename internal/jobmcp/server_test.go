@@ -41,10 +41,11 @@ func TestToolDiscovery(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{applyRecipeTool, documentBatchTool, listRecipesTool, readBatchRunTool, readRecipeTool, readRecipeRunTool, runJobTool}) {
+	if !slices.Equal(names, []string{applyRecipeTool, documentBatchTool, "officeroutines_get", "officeroutines_help",
+		listRecipesTool, "officeroutines_query", readBatchRunTool, readRecipeTool, readRecipeRunTool, runJobTool,
+		"officeroutines_set", "officeroutines_view"}) {
 		t.Fatalf("discovered tools: %v", names)
 	}
-
 }
 
 func TestRecipeDiscoveryAndExport(t *testing.T) {

@@ -67,14 +67,8 @@ function workbook() {
                     });
                 },
             });
-            const table = {
-                id: 'table-1', showHeaders: true, load() {},
-                getHeaderRowRange: () => range(0, 0, 1, data[0].length),
-                rows: { getCount: () => ({ value: data.length - 2 }) },
-                worksheet: { getRangeByIndexes: range },
-            };
             const sheet = {
-                id: 'sheet-id', load() {}, getRangeByIndexes: range,
+                id: 'sheet-id', name: 'Sheet1', load() { return this; }, getRangeByIndexes: range,
                 getRange(address) {
                     const coordinate = (cell) => {
                         const [, letter, row] = /^([A-D])(\d+)$/.exec(cell);
@@ -86,11 +80,19 @@ function workbook() {
                     return range(row, column, lastRow - row + 1, lastColumn - column + 1);
                 },
             };
+            const table = {
+                id: 'table-1', name: 'Current', showHeaders: true, load() {},
+                getHeaderRowRange: () => range(0, 0, 1, data[0].length),
+                getRange: () => ({ address: 'Sheet1!A1:D4', load() { return this; } }),
+                rows: { getCount: () => ({ value: data.length - 2 }) },
+                worksheet: sheet,
+            };
             return callback({
                 workbook: {
                     readOnly: false, load() {},
                     functions: { date: () => ({ value: state.epoch === 1900 ? 36526 : 35064, load() {} }) },
                     worksheets: {
+                        items: [sheet], load() {}, getCount: () => ({ value: 1 }),
                         getItem(name) {
                             if (!['Sheet1', sheet.id].includes(name)) throw new Error('Missing worksheet');
                             return sheet;
@@ -99,6 +101,7 @@ function workbook() {
                         onAdded: event('addSheet'), onDeleted: event('deleteSheet'),
                     },
                     tables: {
+                        items: [table], load() {}, getCount: () => ({ value: 1 }),
                         onAdded: event('addTable'), onDeleted: event('deleteTable'),
                         getItem: (name) => { assert.equal(name, 'Current'); return table; },
                     },
@@ -115,6 +118,20 @@ function workbook() {
     };
     return state;
 }
+
+test('live Excel discovery supplies a readable table range with the base API', async () => {
+    const excel = workbook();
+    Office.context.requirements.isSetSupported = (_, version) => version !== '1.16';
+    const adapter = new WorkbookAdapter(() => {});
+    const reply = await adapter.documentBatch([
+        { command: 'view', mode: 'outline' },
+        { command: 'query', selector: 'table[name=Current]' },
+    ], 0, async () => {}, 4096);
+    assert.equal(reply.status, 'verified');
+    assert.equal(reply.results[0].sheets[0].range_path_prefix, '/Sheet1/');
+    assert.deepEqual(reply.results[1].matches, [{ type: 'table', name: 'Current', sheet: 'Sheet1', path: '/Sheet1/A1:D4' }]);
+    assert.equal(excel.changes, 0);
+});
 
 test('a live document batch reads its own typed writes between commands', async () => {
     const excel = workbook();

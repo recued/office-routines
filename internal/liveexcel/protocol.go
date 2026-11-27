@@ -14,12 +14,14 @@ const (
 )
 
 type hello struct {
-	Version    int       `json:"protocol"`
-	Workbook   string    `json:"workbook,omitempty"`
-	PairCode   string    `json:"pair_code,omitempty"`
-	Document   string    `json:"document,omitempty"`
-	Enrollment string    `json:"enrollment,omitempty"`
-	App        ooxml.App `json:"app,omitempty"`
+	Version       int       `json:"protocol"`
+	Workbook      string    `json:"workbook,omitempty"`
+	PairCode      string    `json:"pair_code,omitempty"`
+	Document      string    `json:"document,omitempty"`
+	Enrollment    string    `json:"enrollment,omitempty"`
+	App           ooxml.App `json:"app,omitempty"`
+	DocumentTools bool      `json:"document_tools,omitempty"`
+	CellValues    bool      `json:"cell_values,omitempty"`
 }
 
 type command struct {
@@ -57,4 +59,5 @@ type frame struct {
 	Text            []ooxml.TextChange     `json:"text,omitempty"`
 	DocumentOutcome *documentbatch.Outcome `json:"document_outcome,omitempty"`
 	BatchReceipt    *documentbatch.Receipt `json:"batch_receipt,omitempty"`
+	LiveDocuments   *[]LiveDocument        `json:"live_documents,omitempty"`
 }

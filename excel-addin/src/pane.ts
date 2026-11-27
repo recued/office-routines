@@ -2,7 +2,7 @@ import { WorkbookAdapter, UnverifiedWrite, type Batch, type DocumentBatchCommand
 import { RecipePane, type Request, type Reply } from './recipes.js';
 import { WorkbookJobsPane, type WorkbookRequest } from './workbook-jobs.js';
 import { DocumentPane, type DocumentRecipeRequest } from './document-pane.js';
-import { applyLiveText, type LiveTextRequest, type OfficeApp } from './document-text.js';
+import { applyLiveText, documentTextBatch, type LiveTextRequest, type OfficeApp } from './document-text.js';
 
 type Connection = { code: string } | { enrollment: string };
 interface Link { socket: WebSocket; binding: string; base: number; document: string; workbook: string; pendingAlias?: string; picker?: boolean; workbookJobs?: boolean; desktopApp?: boolean }
@@ -328,7 +328,10 @@ async function open(settings: Connection) {
         const credential = automatic ? { enrollment: settings.enrollment } :
             { pair_code: settings.code };
         const app = officeApp === 'excel' ? {} : { app: officeApp };
-        socket.send(JSON.stringify({ protocol: 1, document: documentURL, workbook: shortcut, ...app, ...credential }));
+        const cellValues = officeApp === 'excel' && Office.context.requirements.isSetSupported('ExcelApi', '1.16');
+        socket.send(JSON.stringify({
+            protocol: 1, document: documentURL, workbook: shortcut, document_tools: true, cell_values: cellValues, ...app, ...credential,
+        }));
     };
     socket.onmessage = (event) => {
         if (link !== current) return;
@@ -466,12 +469,15 @@ async function execute(current: Link, command: Command) {
             if (!command.text.preview && documentPane?.recording) throw new Error('Finish or cancel the current recording before writing.');
             const text = await applyLiveText(officeApp, command.text, checkWorkbook, frameLimit - 1024);
             await send(socket, JSON.stringify({ type: 'done', id, text }));
-        } else if (command.type === 'document-batch' && officeApp === 'excel') {
+        } else if (command.type === 'document-batch') {
             const commands = command.document_batch.commands;
-            if (commands.some((entry) => entry.command === 'set') && (workbookJobs?.busy || recipePane.recording)) {
-                throw new Error('Finish the current workbook job or recording before writing.');
+            const busy = officeApp === 'excel' ? workbookJobs?.busy || recipePane.recording : documentPane?.recording;
+            if (commands.some((entry) => entry.command === 'set') && busy) {
+                throw new Error('Finish the current job or recording before writing.');
             }
-            const outcome = await adapter.documentBatch(commands, base + (command.revision ?? 0), checkWorkbook, frameLimit / 2);
+            const outcome = officeApp === 'excel' ?
+                await adapter.documentBatch(commands, base + (command.revision ?? 0), checkWorkbook, frameLimit / 2) :
+                await documentTextBatch(officeApp, commands, checkWorkbook, frameLimit / 2);
             await send(socket, JSON.stringify({ type: 'done', id, document_outcome: outcome }));
         } else {
             throw new Error('Unsupported companion command.');

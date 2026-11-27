@@ -170,8 +170,6 @@ North and South should show **Reviewed** and West should show **Pending**.
 | `officeroutines_apply_recipe` | Pass `name`, a list of saved `files`, and a new `output` directory. Add `preview: true` to check targets before writing. Use `parameter_values` for any values the recipe requires. |
 | `officeroutines_read_recipe_run` | Pass `run_id` to recover the stored outcome and look up the result directory or target. |
 | `officeroutines_run_job` | Pass the path to a saved job in `job_path`. Override its inputs with `input_directory` and destination with `output_path` as needed. |
-| `officeroutines_batch` | Run an ordered batch against one saved or open Office document. |
-| `officeroutines_read_batch_run` | Recover a batch outcome by `run_id` and the original `backend`. |
 
 For a saved-file replay, pass these arguments to
 `officeroutines_apply_recipe`. Choose a new output directory under an
@@ -230,7 +228,7 @@ that names are unique.
 ## Use a connected Office document
 
 1. Run `ofrt` MCP and the Office companion on the same computer. Open the
-   document and connect its add-in pane.
+   document and connect its OfficeRoutines add-in pane.
    [Excel setup](live-excel.md#build-and-connect) · [Word and PowerPoint setup](live-documents.md)
 2. Add `--excel /path/to/office-connection.json` to the MCP startup
    arguments. Use the private connection file from the local companion.
@@ -238,6 +236,52 @@ that names are unique.
 3. In the recipe tool call, pass the connected file's path or alias as
    `workbook` for Excel or `document` for Word and PowerPoint. Save the
    verified edits in Office.
+
+## Read and edit a document from MCP
+
+Use the same MCP connection for saved files and open Office documents.
+For a saved file, use its full path on the OfficeRoutines computer and
+the default `saved` backend. For an open document, set `backend` to
+`live` and use its connected path or alias as `file`. Live reads reflect
+unsaved edits. Save verified live edits in Office.
+
+| Tool | Use |
+| --- | --- |
+| `officeroutines_help` | With `backend: "live"`, list connected documents and their available modes, selectors, and write properties. Optionally pass `file`, `format`, or `element` to narrow the list. For saved files, pass `format` and optionally `element` to look up OfficeCLI paths and properties. |
+| `officeroutines_view` | Inspect the document outline with `mode: "outline"`. |
+| `officeroutines_query` | Find elements and usable paths by `selector`. |
+| `officeroutines_get` | Read an element by `path`. Omit the path for the live outline. |
+| `officeroutines_set` | Change one element with typed `props` and return a batch receipt. |
+| `officeroutines_batch` | Execute ordered commands against one document. |
+| `officeroutines_read_batch_run` | Recover the outcome by `run_id` and the original backend. |
+
+Successful single reads return the payload in `result`. A batch returns
+payloads in command order in `results`.
+
+### Live selectors and properties
+
+| App | Overview and query | Get and set |
+| --- | --- | --- |
+| Excel | View `outline` or query `sheet` and `table` for worksheet names and table ranges. | Use a path such as `/Sheet1/B2:C4`. ExcelApi 1.16 is required for cell and range access. |
+| Word | View `outline` or `text`, or query `field` for uniquely tagged plain-text controls in the body. | Use a discovered path such as `/fields/Customer%20Name`. Set a single-line string through the `text` property. Editing requires a standalone, unbound control and Track Changes off. |
+| PowerPoint | View `outline` or `text`, or query `shape` for uniquely named shapes with single-line text. | Use a discovered path such as `/fields/Quarter%20Title`. Set a single-line string through the `text` property. |
+
+Live queries accept a type alone or a case-sensitive name selector such
+as `table[name=Sales]`. Use the paths returned by the pane. Structural
+commands such as `add` and `remove` use the saved backend.
+
+To change a named Word field with `officeroutines_set`, pass the following
+arguments after connecting the document under the alias `sales-letter`.
+
+```json
+{
+  "backend": "live",
+  "file": "sales-letter",
+  "path": "/fields/Customer%20Name",
+  "props": [{"name": "text", "value": "North"}],
+  "run_id": "sales-letter-update-1"
+}
+```
 
 ## Apply a document batch
 
@@ -255,9 +299,9 @@ structural changes, it also compares the edited elements. Then it checks
 that the original is still current and replaces it. A failure before
 replacement discards the working copy.
 
-Use `"backend": "live"` with a connected Excel workbook and ExcelApi
-1.16 or later. Live `get` reads a cell or range. Live `set` accepts
-one `value` property and fills the specified cell or range. Use
+Send the same live commands individually or as a batch. In Excel, live
+`get` reads a cell or range. Live `set` accepts one `value` property
+and fills the specified cell or range. Use
 `value` for text, `number` for a number, or `boolean` for a boolean.
 An empty text value clears the cell. Formula cells are read targets.
 
@@ -273,11 +317,12 @@ An empty text value clears the cell. Formula cells are read targets.
 }
 ```
 
-The companion captures the original live values, applies the edits, and
-verifies the readback. If a step fails after writing, it restores and
-checks the cells that still contain values attributable to the batch.
-A conflicting user edit or a lost connection can leave the outcome
-`unconfirmed`.
+The companion captures the original cell values or named text, applies
+the edits, and verifies the readback. If a step fails after writing,
+the pane attempts to restore the original values wherever it can
+identify the batch's changes. A conflicting user edit or a lost
+connection can leave the outcome `unconfirmed`. Live verification and
+rollback cover the supported values and text.
 
 The result reports `verified`, `rolled_back`, `failed` before any
 changes, or `unconfirmed`. It includes the failed command number when

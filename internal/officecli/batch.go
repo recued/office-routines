@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -109,6 +110,31 @@ func (client *Client) Batch(ctx context.Context, file string, edits []Edit) erro
 // stdout on failure because OfficeCLI reports the failed command there.
 func (client *Client) BatchCommands(ctx context.Context, file string, payload []byte, outputLimit int) ([]byte, error) {
 	return client.runOutput(ctx, payload, outputLimit, "batch", file, "--stop-on-error", "--json")
+}
+
+var elementName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func (client *Client) DocumentHelp(ctx context.Context, format, element string) (json.RawMessage, error) {
+	switch format {
+	case "xlsx", "docx", "pptx":
+	default:
+		return nil, fmt.Errorf("choose xlsx, docx, or pptx")
+	}
+	args := []string{"help", format}
+	if element != "" {
+		if !elementName.MatchString(element) {
+			return nil, fmt.Errorf("choose an OfficeCLI element name")
+		}
+		args = append(args, element, "--json")
+	}
+	output, err := client.runOutput(ctx, nil, 256<<10, args...)
+	if err != nil {
+		return nil, err
+	}
+	if json.Valid(output) {
+		return output, nil
+	}
+	return json.Marshal(strings.TrimSpace(string(output)))
 }
 
 func (client *Client) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
