@@ -68,7 +68,7 @@ type snapshotRequest struct {
 }
 
 var assetFiles = []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js",
-	"document-pane.js", "document-text.js"}
+	"document-pane.js", "document-text.js", "office-commands.js"}
 
 func serveTransport(options ServeOptions) (string, *tls.Config, string, error) {
 	scheme := options.Transport

@@ -594,6 +594,7 @@ func TestHTTPCompanionPreservesTheLocalConnectionChecks(t *testing.T) {
 		}
 	}
 	check("GET", "/pane.html", "", "", http.StatusOK)
+	check("GET", "/office-commands.js", "", "", http.StatusOK)
 	check("GET", "/pane.html", "outside.example", "", http.StatusForbidden)
 	check("GET", "/bridge", "", "https"+strings.TrimPrefix(companion.origin, "http"), http.StatusForbidden)
 	check("POST", "/v1/pairing-code", "", "", http.StatusUnauthorized)
@@ -656,7 +657,7 @@ func startCompanion(t *testing.T, ctx context.Context, dir, workbooks string) ru
 
 func launchCompanion(t *testing.T, ctx context.Context, dir string, options liveexcel.ServeOptions, tlsConfig *tls.Config) runningCompanion {
 	t.Helper()
-	for _, name := range []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js", "document-pane.js", "document-text.js"} {
+	for _, name := range []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js", "document-pane.js", "document-text.js", "office-commands.js"} {
 		put(t, dir, name, "test add-in asset")
 	}
 	path := filepath.Join(dir, "connection.json")
