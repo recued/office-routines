@@ -27,6 +27,7 @@ func NewServer(cache *data.Cache, excelConnection string, library recipes.Librar
 	instance := rand.Text()
 	addRecipeReaders(server, library, instance)
 	active := make(chan struct{}, 1)
+	addCommandTools(server, scope, active, excelConnection)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        runJobTool,
 		Description: "Run an OfficeRoutines job over saved files or connected Excel tables. Return checked files or a verified live table update.",

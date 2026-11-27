@@ -1,0 +1,177 @@
+package officecmd
+
+// Routing between the two channels that share these commands.
+//
+// Office opens one file of a given name at a time, so a file is either open in
+// Office or it is not:
+//   - open, with its OfficeRoutines pane connected: the commands run there,
+//     through Office.js, so the change is on screen and nothing writes under
+//     Office;
+//   - open without its pane: a read uses the saved copy and says so; a change
+//     is refused until the pane is open, because writing the saved file under
+//     Office would be lost on Office's next save;
+//   - closed: OfficeCLI changes the saved file, unless the caller asked to keep
+//     the change on screen only, which opens the file in Office first.
+//
+// The caller decides whether a change is saved. Save false keeps it on screen
+// in Office for a person to review; a later save makes it durable.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"officeroutines/internal/officecli"
+)
+
+// OpenDocument is a document open in Office with its pane connected.
+type OpenDocument struct {
+	Path string
+	App  string
+}
+
+// Live is the connected-document channel: the OfficeRoutines companion.
+type Live interface {
+	// Connected reports the connected document at path.
+	Connected(ctx context.Context, path string) (OpenDocument, bool, error)
+	// SameName reports a connected document with path's name at another path.
+	SameName(ctx context.Context, path string) (string, error)
+	// Office applies commands to a connected document as one transaction and
+	// saves it when save is true. With no commands it only saves.
+	Office(ctx context.Context, document string, commands []Command, save bool) (Result, error)
+}
+
+// Opener opens a saved file in its Office app.
+type Opener func(ctx context.Context, path string) error
+
+// Channels are the routes a request may take. Live and Open are nil where no
+// companion is configured or Office cannot be opened from here.
+type Channels struct {
+	OfficeCLI *officecli.Client
+	Live      Live
+	Open      Opener
+	// ConnectTimeout bounds the wait for a newly opened document's pane.
+	ConnectTimeout time.Duration
+}
+
+// Request is one routed call.
+type Request struct {
+	File     string
+	Commands []Command
+	// Save false keeps a change on screen in Office without saving it. Absent
+	// saves the change.
+	Save *bool
+}
+
+// Dispatch runs a request on the channel the file's state calls for.
+func Dispatch(ctx context.Context, channels Channels, request Request) (Result, error) {
+	if err := Validate(request.Commands); err != nil {
+		return Result{}, err
+	}
+	if len(request.Commands) == 0 {
+		return Result{}, fmt.Errorf("send between 1 and %d commands", MaxCommands)
+	}
+	path, err := savedFile(ctx, request.File)
+	if err != nil {
+		return Result{}, err
+	}
+	readOnly := ReadOnly(request.Commands)
+	save := request.Save == nil || *request.Save
+	if document, ok := connected(ctx, channels, path); ok {
+		return channels.Live.Office(ctx, document.Path, request.Commands, save && !readOnly)
+	}
+	if _, open := ownerFile(path); open {
+		if readOnly {
+			result, err := Run(ctx, channels.OfficeCLI, path, request.Commands)
+			result.Note = fmt.Sprintf("%s is open in %s, so this read the saved file without any changes made there since it was saved.",
+				filepath.Base(path), appName(path))
+			return result, err
+		}
+		return Result{}, fmt.Errorf("%s is open in %s without its OfficeRoutines pane. Open the pane there, or close the file, then try again",
+			filepath.Base(path), appName(path))
+	}
+	if save || readOnly {
+		return Run(ctx, channels.OfficeCLI, path, request.Commands)
+	}
+	document, err := openWithPane(ctx, channels, path)
+	if err != nil {
+		return Result{}, err
+	}
+	return channels.Live.Office(ctx, document.Path, request.Commands, false)
+}
+
+// SaveDocument saves a document open in Office with its pane connected. A
+// closed file has no unsaved changes.
+func SaveDocument(ctx context.Context, channels Channels, file string) (Result, error) {
+	path, err := savedFile(ctx, file)
+	if err != nil {
+		return Result{}, err
+	}
+	if document, ok := connected(ctx, channels, path); ok {
+		return channels.Live.Office(ctx, document.Path, nil, true)
+	}
+	if _, open := ownerFile(path); open {
+		return Result{}, fmt.Errorf("%s is open in %s without its OfficeRoutines pane. Save it there, or open the pane and try again",
+			filepath.Base(path), appName(path))
+	}
+	return Result{File: path, Saved: true, Note: fmt.Sprintf("%s is not open in Office, so it has no unsaved changes.", filepath.Base(path))}, nil
+}
+
+func connected(ctx context.Context, channels Channels, path string) (OpenDocument, bool) {
+	if channels.Live == nil {
+		return OpenDocument{}, false
+	}
+	document, ok, err := channels.Live.Connected(ctx, path)
+	return document, err == nil && ok
+}
+
+// openWithPane opens a closed file in Office and waits for its pane.
+func openWithPane(ctx context.Context, channels Channels, path string) (OpenDocument, error) {
+	name := filepath.Base(path)
+	if channels.Live == nil || channels.Open == nil {
+		return OpenDocument{}, fmt.Errorf("keeping a change on screen needs Office and the OfficeRoutines companion on this computer; " +
+			"start the MCP server with --excel and the companion connection file, or save the change instead")
+	}
+	if other, err := channels.Live.SameName(ctx, path); err == nil && other != "" {
+		return OpenDocument{}, fmt.Errorf("Office already has a file named %s open, from %s. Close it before opening this one", name, filepath.Dir(other))
+	}
+	if err := channels.Open(ctx, path); err != nil {
+		return OpenDocument{}, fmt.Errorf("open %s in %s: %w", name, appName(path), err)
+	}
+	timeout := channels.ConnectTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	wait, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if document, ok := connected(wait, channels, path); ok {
+			return document, nil
+		}
+		select {
+		case <-wait.Done():
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return OpenDocument{}, ctx.Err()
+			}
+			return OpenDocument{}, fmt.Errorf("opened %s in %s, but its OfficeRoutines pane did not connect within %s. "+
+				"Open the pane there, then try again", name, appName(path), timeout)
+		case <-ticker.C:
+		}
+	}
+}
+
+func appName(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".docx":
+		return "Word"
+	case ".pptx":
+		return "PowerPoint"
+	default:
+		return "Excel"
+	}
+}

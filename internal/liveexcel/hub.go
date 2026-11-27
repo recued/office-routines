@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"officeroutines/internal/data"
+	"officeroutines/internal/officecmd"
 	"officeroutines/internal/ooxml"
 	"officeroutines/internal/recipes"
 )
@@ -375,7 +376,10 @@ func (p *peer) version() data.LiveVersion {
 // run holds a single host-wide operation slot until the pane replies. A
 // cancelled downstream reader stops receiving frames while Excel finishes.
 func (h *hub) run(ctx context.Context, workbook string, request command, batch func(frame) error) (frame, error) {
-	write := request.Patch != nil && !request.Patch.Preview || request.Text != nil && !request.Text.Preview
+	write := request.Patch != nil && !request.Patch.Preview || request.Text != nil && !request.Text.Preview ||
+		request.Office != nil && (len(request.Office.Undo) != 0 || !officecmd.ReadOnly(request.Office.Commands)) ||
+		request.Type == "office-save"
+	officeCommand := strings.HasPrefix(request.Type, "office")
 	select {
 	case h.active <- struct{}{}:
 		defer func() { <-h.active }()
@@ -395,7 +399,7 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 	if request.Text != nil {
 		app = request.Text.App
 	}
-	if p.app != app {
+	if !officeCommand && p.app != app {
 		return frame{}, fmt.Errorf("connect a %s document for this operation", app)
 	}
 	if request.Patch != nil && request.Patch.Version != p.version() {

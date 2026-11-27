@@ -41,7 +41,10 @@ func TestToolDiscovery(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{applyRecipeTool, listRecipesTool, readRecipeTool, readRecipeRunTool, runJobTool}) {
+	expected := []string{applyRecipeTool, listRecipesTool, readRecipeTool, readRecipeRunTool, runJobTool,
+		getTool, queryTool, viewTool, setTool, addTool, removeTool, moveTool, batchTool, createTool, helpTool, saveTool}
+	slices.Sort(expected)
+	if !slices.Equal(names, expected) {
 		t.Fatalf("discovered tools: %v", names)
 	}
 

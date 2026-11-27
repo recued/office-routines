@@ -3,12 +3,17 @@ import { RecipePane, type Request, type Reply } from './recipes.js';
 import { WorkbookJobsPane, type WorkbookRequest } from './workbook-jobs.js';
 import { DocumentPane, type DocumentRecipeRequest } from './document-pane.js';
 import { applyLiveText, type LiveTextRequest, type OfficeApp } from './document-text.js';
+import { applyOfficeCommands, commitOfficeCommands, saveOfficeDocument, undoOfficeCommands, type OfficeCommand } from './office-commands.js';
 
 type Connection = { code: string } | { enrollment: string };
 interface Link { socket: WebSocket; binding: string; base: number; document: string; workbook: string; pendingAlias?: string; picker?: boolean; workbookJobs?: boolean; desktopApp?: boolean }
 interface WorkbookPreferences { alias?: string; disconnected?: boolean }
 type Command = { id: string } & ({ type: 'snapshot'; tables: string[] } | { type: 'patch'; patch: Patch } |
-    { type: 'document-text'; text: LiveTextRequest });
+    { type: 'document-text'; text: LiveTextRequest } |
+    { type: 'office'; office: { commands: OfficeCommand[] } } |
+    { type: 'office-undo'; office: { undo: { kind: string }[] } } |
+    { type: 'office-commit'; office: { commit: { kind: string }[] } } |
+    { type: 'office-save' });
 
 const form = document.querySelector<HTMLFormElement>('#connection')!;
 const code = document.querySelector<HTMLInputElement>('#pair-code')!;
@@ -461,6 +466,21 @@ async function execute(current: Link, command: Command) {
             if (command.patch.version.binding !== binding) throw new Error('The workbook connection changed. Start a fresh job.');
             const result = await adapter.patch(command.patch, base + command.patch.version.revision, checkWorkbook);
             await send(socket, JSON.stringify({ type: 'done', id, ...result, revision: result.revision - base }));
+        } else if (command.type === 'office') {
+            const reading = command.office.commands.every((item) => ['get', 'query', 'view'].includes(item.command));
+            if (!reading && workbookJobs?.busy) throw new Error('Finish the workbook job before changing the document.');
+            if (!reading && (recipePane.recording || documentPane?.recording)) throw new Error('Finish or cancel the current recording before writing.');
+            const office = await applyOfficeCommands(officeApp, command.office.commands, checkWorkbook);
+            await send(socket, JSON.stringify({ type: 'done', id, office }));
+        } else if (command.type === 'office-undo') {
+            await undoOfficeCommands(officeApp, command.office.undo);
+            await send(socket, JSON.stringify({ type: 'done', id }));
+        } else if (command.type === 'office-commit') {
+            await commitOfficeCommands(officeApp, command.office.commit);
+            await send(socket, JSON.stringify({ type: 'done', id }));
+        } else if (command.type === 'office-save') {
+            await saveOfficeDocument(officeApp);
+            await send(socket, JSON.stringify({ type: 'done', id }));
         } else if (command.type === 'document-text' && officeApp !== 'excel') {
             if (!command.text.preview && documentPane?.recording) throw new Error('Finish or cancel the current recording before writing.');
             const text = await applyLiveText(officeApp, command.text, checkWorkbook, frameLimit - 1024);

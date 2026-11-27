@@ -225,6 +225,73 @@ as an editable JSON argument on apply so the approval shows the values.
 OfficeRoutines checks that each entry has exactly one value field and
 that names are unique.
 
+## Read and edit document contents
+
+Agents can read and change Excel, Word, and PowerPoint files with
+OfficeCLI's commands. Each call names one file. Changes go into that
+file. To work on a copy, copy the file and name the copy.
+
+Office opens one file of a given name at a time, so a file is either
+open in Office or closed:
+
+- **Open in Office with its OfficeRoutines pane.** Commands run in the
+  open document, so the change appears on screen. Reads include changes
+  that are not saved yet.
+- **Closed.** OfficeCLI changes the saved file.
+- **Open without its pane.** Reads use the saved file and say so.
+  Changes are refused until you open the pane, because a change to the
+  saved file would be lost when Office saves.
+
+Each change takes `save`. The default, `true`, saves the change in the
+file. `save: false` keeps the change on screen only, so someone can
+review it before `officeroutines_save` makes it durable. For a closed
+file, OfficeRoutines opens it in Office and waits up to a minute for its
+pane to connect, then makes the change there. If the pane does not open
+with the document, open it in Office within that minute. Live commands
+need the companion connection file in `--excel`. [Use a connected Office document](#use-a-connected-office-document)
+
+Commands in an open document run as one transaction. If one fails,
+OfficeRoutines undoes the ones before it. If an undo step fails too, the
+result says to check the document. Open documents support cells, ranges,
+rows, and sheets in Excel, paragraphs in Word, and slides and text shapes
+in PowerPoint. For other elements, close the file and change the saved
+copy.
+
+| Tool | Use |
+| --- | --- |
+| `officeroutines_get` | Read an element by path, such as `/Sheet1/A1:C4`, `/body/p[1]`, or `/slide[1]/shape[1]`. |
+| `officeroutines_query` | Find elements with a selector, such as `paragraph`, `cell`, or `shape`. |
+| `officeroutines_view` | Read the whole file as `text`, `annotated`, `outline`, `stats`, or `issues`. |
+| `officeroutines_set` | Change an element's properties, such as a cell's value or formula or a shape's text. |
+| `officeroutines_add` | Add a row, cell, sheet, paragraph, table, slide, or shape, or copy an element with `from`. |
+| `officeroutines_remove` | Delete an element. |
+| `officeroutines_move` | Move an element to another position or parent. |
+| `officeroutines_batch` | Apply several of these commands in one pass. If one fails, none are applied. |
+| `officeroutines_create` | Create a new, empty `.xlsx`, `.docx`, or `.pptx` file. |
+| `officeroutines_help` | List the commands, a format's element types, or one element's paths and properties. |
+| `officeroutines_save` | Save a file open in Office, making changes on screen durable. |
+
+Each property has a `name` and one value field. Use `value` for text,
+including text that looks like a number, and `number` or `boolean` for
+other values.
+
+```json
+{
+  "file": "/full/path/to/office-example/week-2.xlsx",
+  "commands": [
+    {"command": "set", "path": "/Sheet1/C2", "props": [{"name": "value", "value": "Reviewed"}]},
+    {"command": "set", "path": "/Sheet1/D2", "props": [{"name": "value", "number": 125}]},
+    {"command": "get", "path": "/Sheet1/A1:D4"}
+  ]
+}
+```
+
+Pictures, media, and table data load only from saved files, never from
+URLs. With `--allow-folder`, the file a command names and every file a
+property loads must be in an allowed folder. Give an agent's connection
+the folders it may change, for example
+`["job", "mcp", "--allow-folder", "/Users/me/Reports"]`.
+
 ## Use a connected Office document
 
 1. Run `ofrt` MCP and the Office companion on the same computer. Open the

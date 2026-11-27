@@ -17,6 +17,7 @@ import (
 
 	"officeroutines/internal/appconfig"
 	"officeroutines/internal/data"
+	"officeroutines/internal/officecmd"
 )
 
 type Client struct {
@@ -111,6 +112,9 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	writing = writing && !patch.Preview
 	if text, ok := args.(textRequest); ok {
 		writing = !text.Preview
+	}
+	if office, ok := args.(officeRequest); ok {
+		writing = office.Save || !officecmd.ReadOnly(office.Commands)
 	}
 	c.once.Do(func() { c.err = c.configure() })
 	if c.err != nil {
