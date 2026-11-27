@@ -375,7 +375,8 @@ func (p *peer) version() data.LiveVersion {
 // run holds a single host-wide operation slot until the pane replies. A
 // cancelled downstream reader stops receiving frames while Excel finishes.
 func (h *hub) run(ctx context.Context, workbook string, request command, batch func(frame) error) (frame, error) {
-	write := request.Patch != nil && !request.Patch.Preview || request.Text != nil && !request.Text.Preview
+	write := request.Patch != nil && !request.Patch.Preview || request.Text != nil && !request.Text.Preview ||
+		request.DocumentBatch != nil && request.DocumentBatch.Writes()
 	select {
 	case h.active <- struct{}{}:
 		defer func() { <-h.active }()
@@ -400,6 +401,9 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 	}
 	if request.Patch != nil && request.Patch.Version != p.version() {
 		return frame{}, fmt.Errorf("live workbook %q changed or reconnected during the job; start a fresh job", workbook)
+	}
+	if request.DocumentBatch != nil {
+		request.Revision = p.revision.Load()
 	}
 	// The socket lifetime is independent of the downstream HTTP request.
 	deadline, cancel := context.WithTimeout(h.ctx, operationTimeout)

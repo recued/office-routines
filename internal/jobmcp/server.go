@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"officeroutines/internal/data"
+	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/filescope"
 	"officeroutines/internal/jobs"
 	"officeroutines/internal/liveexcel"
@@ -27,6 +28,7 @@ func NewServer(cache *data.Cache, excelConnection string, library recipes.Librar
 	instance := rand.Text()
 	addRecipeReaders(server, library, instance)
 	active := make(chan struct{}, 1)
+	addDocumentBatches(server, documentbatch.Store{Directory: library.BatchRunsDirectory(), Instance: instance}, excelConnection, scope, active)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        runJobTool,
 		Description: "Run an OfficeRoutines job over saved files or connected Excel tables. Return checked files or a verified live table update.",

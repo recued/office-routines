@@ -17,6 +17,7 @@ import (
 
 	"officeroutines/internal/appconfig"
 	"officeroutines/internal/data"
+	"officeroutines/internal/documentbatch"
 )
 
 type Client struct {
@@ -112,6 +113,9 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	if text, ok := args.(textRequest); ok {
 		writing = !text.Preview
 	}
+	if batch, ok := args.(documentbatch.Request); ok {
+		writing = batch.Writes()
+	}
 	c.once.Do(func() { c.err = c.configure() })
 	if c.err != nil {
 		return frame{}, c.err
@@ -146,7 +150,9 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 		switch message.Type {
 		case "done":
 			control := op == "pairing-code" || op == "forget-excel"
-			if response.StatusCode == http.StatusOK && ((control && message.PairingCode != "") || (!control && message.Binding != "")) {
+			batch := op == "document-batch" || op == "document-batch-run"
+			if response.StatusCode == http.StatusOK && ((control && message.PairingCode != "") ||
+				(batch && message.BatchReceipt != nil) || (!control && !batch && message.Binding != "")) {
 				return message, nil
 			}
 		case "batch":

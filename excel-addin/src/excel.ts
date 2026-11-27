@@ -30,6 +30,38 @@ export interface Patch {
     recipe_date_system?: DateSystem | 0;
 }
 
+export interface DocumentBatchCommand {
+    command: 'get' | 'set';
+    path: string;
+    props?: { name: string; value?: string; number?: number; boolean?: boolean }[];
+}
+
+interface BatchRange {
+    command: DocumentBatchCommand;
+    sheet: string;
+    row: number;
+    column: number;
+    rows: number;
+    columns: number;
+}
+
+interface BatchCell {
+    sheet: string;
+    row: number;
+    column: number;
+    original: Cell;
+    current: Cell;
+    pending?: Cell;
+    touched: boolean;
+}
+
+interface BatchOutcome {
+    status: 'verified' | 'failed' | 'rolled_back' | 'unconfirmed';
+    failed_step?: number;
+    message?: string;
+    results?: unknown[];
+}
+
 interface TableInfo {
     id: string;
     firstRow: number;
@@ -116,6 +148,7 @@ function checkLegacyDate(value: Cell, format: unknown) {
 
 export class WorkbookAdapter {
     #revision = 0;
+    #structureRevision = 0;
 
     constructor(private reportChange: (revision: number) => void) {}
 
@@ -125,15 +158,20 @@ export class WorkbookAdapter {
         this.reportChange(++this.#revision);
     };
 
+    private structureChanged = async () => {
+        this.#structureRevision++;
+        await this.changed();
+    };
+
     async watch() {
         await Excel.run(async (context) => {
             const { worksheets, tables } = context.workbook;
-            worksheets.onChanged.add(this.changed);
+            worksheets.onChanged.add((event) => event.changeType === 'RangeEdited' ? this.changed() : this.structureChanged());
             worksheets.onCalculated.add(this.changed);
-            worksheets.onAdded.add(this.changed);
-            worksheets.onDeleted.add(this.changed);
-            tables.onAdded.add(this.changed);
-            tables.onDeleted.add(this.changed);
+            worksheets.onAdded.add(this.structureChanged);
+            worksheets.onDeleted.add(this.structureChanged);
+            tables.onAdded.add(this.structureChanged);
+            tables.onDeleted.add(this.structureChanged);
             await context.sync();
         });
     }
@@ -256,6 +294,127 @@ export class WorkbookAdapter {
             await context.sync();
             return describe(table, properties).headers;
         });
+    }
+
+    async documentBatch(commands: DocumentBatchCommand[], expectedRevision: number, checkWorkbook: () => Promise<void>, maxBytes: number): Promise<BatchOutcome> {
+        this.requireRevision(expectedRevision);
+        if (!Office.context.requirements.isSetSupported('ExcelApi', '1.16')) {
+            throw new Error('Live document batches require ExcelApi 1.16.');
+        }
+        const structure = this.#structureRevision;
+        const check = async () => {
+            await checkWorkbook();
+            if (structure !== this.#structureRevision) throw new Error('The workbook structure changed during the batch.');
+        };
+        const changes = new Map<string, BatchCell>();
+        const key = (sheet: string, row: number, column: number) => JSON.stringify([sheet, row, column]);
+        let step = 0;
+        const results: unknown[] = [];
+        try {
+            const ranges = await Excel.run(async (context): Promise<BatchRange[]> => {
+                const book = context.workbook;
+                book.load('readOnly');
+                const plan = commands.map((command) => {
+                    const [, sheetName, address] = command.path.split('/');
+                    const sheet = book.worksheets.getItem(sheetName);
+                    sheet.load('id');
+                    const range = sheet.getRange(address);
+                    range.load(['rowIndex', 'columnIndex', 'rowCount', 'columnCount']);
+                    const formulas = command.command === 'set' ? loadCellStates(range) : undefined;
+                    return { command, sheet, range, formulas };
+                });
+                await context.sync();
+                await check();
+                this.requireRevision(expectedRevision);
+                if (book.readOnly && commands.some((command) => command.command === 'set')) {
+                    throw new Error('The workbook is read-only.');
+                }
+                return plan.map(({ command, sheet, range, formulas }, index) => {
+                    step = index + 1;
+                    if (formulas) {
+                        if (!formulas.isNullObject) throw new Error('Live set cannot replace a formula.');
+                        range.valuesAsJson.forEach((row, r) => row.forEach((value, c) => {
+                            const original = plainCell(value);
+                            const rowIndex = range.rowIndex + r;
+                            const column = range.columnIndex + c;
+                            const id = key(sheet.id, rowIndex, column);
+                            if (!changes.has(id)) changes.set(id, {
+                                sheet: sheet.id, row: rowIndex, column, original, current: original, touched: false,
+                            });
+                        }));
+                    }
+                    return { command, sheet: sheet.id, row: range.rowIndex, column: range.columnIndex,
+                        rows: range.rowCount, columns: range.columnCount };
+                });
+            });
+            for (const [index, target] of ranges.entries()) {
+                step = index + 1;
+                const result = await Excel.run(async (context) => {
+                    const sheet = context.workbook.worksheets.getItem(target.sheet);
+                    const range = sheet.getRangeByIndexes(target.row, target.column, target.rows, target.columns);
+                    const formulas = loadCellStates(range);
+                    await context.sync();
+                    await check();
+                    if (target.command.command === 'get') {
+                        return { path: target.command.path, values: range.valuesAsJson.map((row) => row.map(plainCell)) };
+                    }
+                    if (!formulas.isNullObject) throw new Error('A formula now occupies the write target.');
+                    const cells = range.valuesAsJson.map((row, r) => row.map((value, c) => {
+                        const cell = changes.get(key(target.sheet, target.row + r, target.column + c))!;
+                        if (cell.current !== plainCell(value)) throw new Error('A cell changed outside the batch.');
+                        return cell;
+                    }));
+                    const prop = target.command.props![0];
+                    const value = prop.value === '' ? null : (prop.value ?? prop.number ?? prop.boolean!);
+                    const typed = excelValue(value);
+                    const changed = cells.flat().filter((cell) => cell.current !== value);
+                    if (changed.length) {
+                        for (const cell of changed) {
+                            cell.touched = true;
+                            cell.pending = value;
+                        }
+                        if (changed.length === target.rows * target.columns) {
+                            range.valuesAsJson = cells.map((row) => row.map(() => typed));
+                        } else {
+                            for (const cell of changed) sheet.getRangeByIndexes(cell.row, cell.column, 1, 1).valuesAsJson = [[typed]];
+                        }
+                        await context.sync();
+                        const written = loadCellStates(range);
+                        await context.sync();
+                        await check();
+                        if (!written.isNullObject || range.valuesAsJson.some((row) => row.some((cell) => plainCell(cell) !== value))) {
+                            throw new Error('Excel readback differed from the requested values.');
+                        }
+                        for (const cell of changed) {
+                            cell.current = value;
+                            delete cell.pending;
+                        }
+                    }
+                    return { path: target.command.path, cells: target.rows * target.columns };
+                });
+                results.push(result);
+                if (new TextEncoder().encode(JSON.stringify(results)).length > maxBytes) {
+                    throw new Error('The batch result exceeds the response size limit.');
+                }
+            }
+            if (changes.size && !await finishBatchCells([...changes.values()], check, false)) {
+                throw new Error('An Excel cell changed before the batch could be verified.');
+            }
+            return { status: 'verified', results };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const touched = [...changes.values()].filter((cell) => cell.touched);
+            if (!touched.length) return { status: 'failed', failed_step: step || undefined, message };
+            try {
+                const restored = await finishBatchCells(touched, check, true);
+                return { status: restored ? 'rolled_back' : 'unconfirmed', failed_step: step || undefined,
+                    message: restored ? message : `${message} Some changed cells could not be safely restored.` };
+            } catch {
+                return { status: 'unconfirmed', failed_step: step || undefined, message: `${message} Rollback could not be verified.` };
+            }
+        } finally {
+            if ([...changes.values()].some((cell) => cell.touched)) await this.changed();
+        }
     }
 
     async patch(patch: Patch, expectedRevision: number, checkWorkbook?: () => Promise<void>) {
@@ -389,4 +548,63 @@ export class WorkbookAdapter {
         }
         return { revision: this.revision, rows: patch.rows.length, cells, office_syncs: syncs };
     }
+}
+
+function plainCell(value: Excel.CellValue): Cell {
+    switch (value.type) {
+        case 'Empty': return null;
+        case 'String':
+        case 'Double':
+        case 'Boolean': return value.basicValue;
+        default: throw new Error('Live batches support plain Excel values.');
+    }
+}
+
+function loadCellStates(range: Excel.Range) {
+    range.load('valuesAsJson');
+    return range.getSpecialCellsOrNullObject('Formulas');
+}
+
+// Read the current cells in a fresh context. On rollback, compensate only
+// cells that still contain a value attributable to this batch.
+async function finishBatchCells(cells: BatchCell[], check: () => Promise<void>, rollback: boolean) {
+    return Excel.run(async (context) => {
+        const ranges = cells.map((cell) => {
+            const range = context.workbook.worksheets.getItem(cell.sheet).getRangeByIndexes(cell.row, cell.column, 1, 1);
+            return { cell, range, formulas: loadCellStates(range) };
+        });
+        await context.sync();
+        await check();
+        let verified = true;
+        const restore: typeof ranges = [];
+        for (const target of ranges) {
+            const { cell, range, formulas } = target;
+            let value: Cell;
+            try {
+                if (!formulas.isNullObject) throw new Error('The cell contains a formula.');
+                value = plainCell(range.valuesAsJson[0][0]);
+            } catch {
+                verified = false;
+                continue;
+            }
+            if (!rollback) {
+                if (value !== cell.current) verified = false;
+                continue;
+            }
+            if (value === cell.original) continue;
+            if (value !== cell.current && value !== cell.pending) {
+                verified = false;
+                continue;
+            }
+            restore.push(target);
+        }
+        if (!restore.length) return verified;
+        for (const { cell, range } of restore) range.valuesAsJson = [[excelValue(cell.original)]];
+        await context.sync();
+        for (const target of ranges) target.formulas = loadCellStates(target.range);
+        await context.sync();
+        await check();
+        return verified && ranges.every(({ cell, range, formulas }) => formulas.isNullObject &&
+            plainCell(range.valuesAsJson[0][0]) === cell.original);
+    });
 }

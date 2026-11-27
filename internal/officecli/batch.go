@@ -22,6 +22,21 @@ type Edit struct {
 	Props   map[string]any `json:"props,omitempty"`
 }
 
+// CellProperties preserves a scalar's type through OfficeCLI's prop parser.
+func CellProperties(value any) map[string]any {
+	switch value.(type) {
+	case nil:
+		return map[string]any{"clear": true}
+	case float64:
+		return map[string]any{"value": value, "type": "number"}
+	case bool:
+		return map[string]any{"value": value, "type": "boolean"}
+	case string:
+		return map[string]any{"value": value, "type": "string"}
+	}
+	return nil
+}
+
 func (client *Client) Create(ctx context.Context, file string) error {
 	_, err := client.run(ctx, nil, "create", file)
 	return err
@@ -90,7 +105,17 @@ func (client *Client) Batch(ctx context.Context, file string, edits []Edit) erro
 	return nil
 }
 
+// BatchCommands runs a validated batch on a caller-owned working file. Keep
+// stdout on failure because OfficeCLI reports the failed command there.
+func (client *Client) BatchCommands(ctx context.Context, file string, payload []byte, outputLimit int) ([]byte, error) {
+	return client.runOutput(ctx, payload, outputLimit, "batch", file, "--stop-on-error", "--json")
+}
+
 func (client *Client) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	return client.runOutput(ctx, stdin, 0, args...)
+}
+
+func (client *Client) runOutput(ctx context.Context, stdin []byte, limit int, args ...string) ([]byte, error) {
 	if client.Path == "" {
 		path, err := Resolve()
 		if err != nil {
@@ -108,15 +133,34 @@ func (client *Client) run(ctx context.Context, stdin []byte, args ...string) ([]
 	if stdin != nil {
 		command.Stdin = bytes.NewReader(stdin)
 	}
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
+	stdout, stderr := capturedOutput{limit: limit}, capturedOutput{limit: limit}
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err = command.Run()
+	output := stdout.buffer.Bytes()
+	if stdout.exceeded {
+		return nil, fmt.Errorf("OfficeCLI %s exceeded the batch response size limit", args[0])
+	}
 	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
+		detail := strings.TrimSpace(stderr.buffer.String())
+		if detail == "" && limit == 0 {
 			detail = strings.TrimSpace(string(output))
 		}
-		return nil, fmt.Errorf("OfficeCLI %s: %w (%s)", args[0], err, detail)
+		return output, fmt.Errorf("OfficeCLI %s: %w (%s)", args[0], err, detail)
 	}
 	return output, nil
+}
+
+type capturedOutput struct {
+	buffer   bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (output *capturedOutput) Write(data []byte) (int, error) {
+	if output.limit != 0 && len(data) > output.limit-output.buffer.Len() {
+		output.exceeded = true
+		_, _ = output.buffer.Write(data[:output.limit-output.buffer.Len()])
+		return len(data), nil
+	}
+	return output.buffer.Write(data)
 }

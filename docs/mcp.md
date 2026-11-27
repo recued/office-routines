@@ -170,6 +170,8 @@ North and South should show **Reviewed** and West should show **Pending**.
 | `officeroutines_apply_recipe` | Pass `name`, a list of saved `files`, and a new `output` directory. Add `preview: true` to check targets before writing. Use `parameter_values` for any values the recipe requires. |
 | `officeroutines_read_recipe_run` | Pass `run_id` to recover the stored outcome and look up the result directory or target. |
 | `officeroutines_run_job` | Pass the path to a saved job in `job_path`. Override its inputs with `input_directory` and destination with `output_path` as needed. |
+| `officeroutines_batch` | Run an ordered batch against one saved or open Office document. |
+| `officeroutines_read_batch_run` | Recover a batch outcome by `run_id` and the original `backend`. |
 
 For a saved-file replay, pass these arguments to
 `officeroutines_apply_recipe`. Choose a new output directory under an
@@ -236,6 +238,53 @@ that names are unique.
 3. In the recipe tool call, pass the connected file's path or alias as
    `workbook` for Excel or `document` for Word and PowerPoint. Save the
    verified edits in Office.
+
+## Apply a document batch
+
+Send one batch to `officeroutines_batch`. The default `saved` backend
+uses the full path of a closed XLSX, DOCX, or PPTX file. A batch can
+read with `get`, `query`, and `view` or edit with `set`, `add`,
+`remove`, `move`, and `swap`. The edit commands accept document-local
+properties and element paths. Source-file imports belong in a separate
+job.
+
+For a saved write, OfficeRoutines locks the file and applies the commands
+to a working copy. It checks each command outcome, reopens the copy,
+and compares the saved outline. For batches of property edits without
+structural changes, it also compares the edited elements. Then it checks
+that the original is still current and replaces it. A failure before
+replacement discards the working copy.
+
+Use `"backend": "live"` with a connected Excel workbook and ExcelApi
+1.16 or later. Live `get` reads a cell or range. Live `set` accepts
+one `value` property and fills the specified cell or range. Use
+`value` for text, `number` for a number, or `boolean` for a boolean.
+An empty text value clears the cell. Formula cells are read targets.
+
+```json
+{
+  "backend": "live",
+  "file": "sales-report",
+  "run_id": "sales-review-2026-11",
+  "commands": [
+    {"command": "set", "path": "/Sheet1/B2", "props": [{"name": "value", "number": 1500}]},
+    {"command": "get", "path": "/Sheet1/B2:C4"}
+  ]
+}
+```
+
+The companion captures the original live values, applies the edits, and
+verifies the readback. If a step fails after writing, it restores and
+checks the cells that still contain values attributable to the batch.
+A conflicting user edit or a lost connection can leave the outcome
+`unconfirmed`.
+
+The result reports `verified`, `rolled_back`, `failed` before any
+changes, or `unconfirmed`. It includes the failed command number when
+known. Read the outcome with `officeroutines_read_batch_run` after a
+lost reply. Supply `run_id` before a write so you can look it up even if
+the first reply is lost. Repeating the same request and run ID returns
+the recorded status. A different batch must use a different ID.
 
 ## Repeat a data job from one connection
 

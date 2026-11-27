@@ -15,18 +15,25 @@ function workbook() {
     const events = new Map();
     const event = (name) => ({ add: (callback) => { events.set(name, callback); } });
     const formulas = new Set(['1,3', '2,3', '3,3']);
-    const state = { data, changes: 0, afterWrite: null, epoch: 1900, formats: new Map(), fire: (name) => events.get(name)() };
+    const state = { data, changes: 0, afterWrite: null, epoch: 1900, formats: new Map(),
+        fire: (name, changeType = 'RangeEdited') => events.get(name)({ changeType }) };
     globalThis.Office = { context: { requirements: { isSetSupported: () => true } } };
     globalThis.Excel = {
         run: async (callback) => {
             const edits = [];
             const range = (row, column, height, width) => ({
                 rowIndex: row, columnIndex: column,
+                rowCount: height, columnCount: width,
                 load() {},
                 get values() { return data.slice(row, row + height).map((values) => values.slice(column, column + width)); },
                 get valueTypes() {
                     return this.values.map((row) => row.map((value) => value === null ? 'Empty' :
                         typeof value === 'boolean' ? 'Boolean' : typeof value === 'number' ? 'Double' : 'String'));
+                },
+                get valuesAsJson() {
+                    return this.values.map((row, r) => row.map((value, c) => ({
+                        type: this.valueTypes[r][c], basicValue: value,
+                    })));
                 },
                 get formulas() {
                     return this.values.map((fields, offset) => fields.map((value, position) =>
@@ -66,11 +73,28 @@ function workbook() {
                 rows: { getCount: () => ({ value: data.length - 2 }) },
                 worksheet: { getRangeByIndexes: range },
             };
+            const sheet = {
+                id: 'sheet-id', load() {}, getRangeByIndexes: range,
+                getRange(address) {
+                    const coordinate = (cell) => {
+                        const [, letter, row] = /^([A-D])(\d+)$/.exec(cell);
+                        return [Number(row) - 1, letter.charCodeAt(0) - 65];
+                    };
+                    const [first, last = first] = address.split(':');
+                    const [row, column] = coordinate(first);
+                    const [lastRow, lastColumn] = coordinate(last);
+                    return range(row, column, lastRow - row + 1, lastColumn - column + 1);
+                },
+            };
             return callback({
                 workbook: {
                     readOnly: false, load() {},
                     functions: { date: () => ({ value: state.epoch === 1900 ? 36526 : 35064, load() {} }) },
                     worksheets: {
+                        getItem(name) {
+                            if (!['Sheet1', sheet.id].includes(name)) throw new Error('Missing worksheet');
+                            return sheet;
+                        },
                         onChanged: event('change'), onCalculated: event('calculate'),
                         onAdded: event('addSheet'), onDeleted: event('deleteSheet'),
                     },
@@ -91,6 +115,65 @@ function workbook() {
     };
     return state;
 }
+
+test('a live document batch reads its own typed writes between commands', async () => {
+    const excel = workbook();
+    const adapter = new WorkbookAdapter(() => {});
+    const reply = await adapter.documentBatch([
+        { command: 'set', path: '/Sheet1/B2:B3', props: [{ name: 'value', number: 0 }] },
+        { command: 'set', path: '/Sheet1/C2', props: [{ name: 'value', value: '001' }] },
+        { command: 'get', path: '/Sheet1/B2:C3' },
+    ], 0, async () => {}, 4096);
+    assert.equal(reply.status, 'verified');
+    assert.deepEqual(reply.results[2].values, [[0, '001'], [0, 'Keep']]);
+    assert.equal(excel.data[1][3], 100);
+});
+
+test('a sync failure after writes restores the original cells and verifies rollback', async () => {
+    const excel = workbook();
+    const adapter = new WorkbookAdapter(() => {});
+    const before = structuredClone(excel.data);
+    excel.afterWrite = () => {
+        if (excel.changes === 2) throw new Error('Office failed while applying the second write');
+    };
+    const reply = await adapter.documentBatch([
+        { command: 'set', path: '/Sheet1/B2:B3', props: [{ name: 'value', number: 0 }] },
+        { command: 'set', path: '/Sheet1/C2', props: [{ name: 'value', boolean: false }] },
+    ], 0, async () => {}, 4096);
+    assert.equal(reply.status, 'rolled_back');
+    assert.equal(reply.failed_step, 2);
+    assert.deepEqual(excel.data, before);
+});
+
+test('live rollback preserves a conflicting user edit and reports an unconfirmed outcome', async () => {
+    const excel = workbook();
+    const adapter = new WorkbookAdapter(() => {});
+    excel.afterWrite = () => {
+        if (excel.changes !== 2) return;
+        excel.data[1][1] = 0.9;
+        throw new Error('Office failed after another edit');
+    };
+    const reply = await adapter.documentBatch([
+        { command: 'set', path: '/Sheet1/B2:B3', props: [{ name: 'value', number: 0 }] },
+        { command: 'set', path: '/Sheet1/C2', props: [{ name: 'value', value: 'Changed' }] },
+    ], 0, async () => {}, 4096);
+    assert.equal(reply.status, 'unconfirmed');
+    assert.equal(excel.data[1][1], 0.9);
+    assert.equal(excel.data[2][1], 0.2);
+    assert.equal(excel.data[1][2], 'Before');
+});
+
+test('live batches reject any formula write target before applying the first command', async () => {
+    const excel = workbook();
+    const adapter = new WorkbookAdapter(() => {});
+    const reply = await adapter.documentBatch([
+        { command: 'set', path: '/Sheet1/B2', props: [{ name: 'value', number: 0 }] },
+        { command: 'set', path: '/Sheet1/D2', props: [{ name: 'value', number: 0 }] },
+    ], 0, async () => {}, 4096);
+    assert.equal(reply.status, 'failed');
+    assert.equal(reply.failed_step, 2);
+    assert.equal(excel.changes, 0);
+});
 
 test('snapshots exclude totals, retain raw values, and fail if calculation invalidates the read', async () => {
     const excel = workbook();

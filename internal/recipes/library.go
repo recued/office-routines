@@ -18,6 +18,11 @@ import (
 
 type Library struct{ directory string }
 
+// BatchRunsDirectory keeps batch receipts next to the configured recipe library.
+func (library Library) BatchRunsDirectory() string {
+	return filepath.Join(library.directory, "batch-runs")
+}
+
 func Open(directory string) (Library, error) {
 	if directory == "" {
 		directory = appconfig.Env("RECIPES")
