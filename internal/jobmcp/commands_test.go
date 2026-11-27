@@ -187,6 +187,106 @@ func TestDocumentCommandsStayInTheAllowedFolders(t *testing.T) {
 	mustCall(t, ctx, session, getTool, map[string]any{"file": book, "path": "/Sheet1/A1"})
 }
 
+func TestCellValuesKeepTheTypeTheCallerGave(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	session := commandSession(t, ctx, root)
+	book := filepath.Join(root, "codes.xlsx")
+	mustCall(t, ctx, session, createTool, map[string]any{"file": book})
+	edited := mustCall(t, ctx, session, batchTool, map[string]any{"file": book, "commands": []any{
+		// OfficeCLI would read these texts as a number and a date.
+		map[string]any{"command": "set", "path": "/Sheet1/A1", "props": []any{map[string]any{"name": "value", "value": "123"}}},
+		map[string]any{"command": "set", "path": "/Sheet1/B1", "props": []any{map[string]any{"name": "value", "value": "2026-01-05"}}},
+		map[string]any{"command": "set", "path": "/Sheet1/C1", "props": []any{map[string]any{"name": "value", "number": 7}}},
+		map[string]any{"command": "set", "path": "/Sheet1/D1", "props": []any{map[string]any{"name": "value", "value": "gone"}}},
+		map[string]any{"command": "view", "mode": "outline"},
+	}})
+	// The outline names the file, not the copy OfficeCLI saved through.
+	if text := mustJSON(t, edited); !strings.Contains(text, `File: codes.xlsx`) || strings.Contains(text, ".batch-") {
+		t.Fatalf("outline of a saved batch = %s", text)
+	}
+	// Empty text empties the cell.
+	mustCall(t, ctx, session, setTool, map[string]any{"file": book, "path": "/Sheet1/D1",
+		"props": []any{map[string]any{"name": "value", "value": ""}}})
+	found := cells(mustCall(t, ctx, session, getTool, map[string]any{"file": book, "path": "/Sheet1/A1:D1", "depth": 1}))
+	if found["/Sheet1/A1"] != [2]string{"123", "String"} || found["/Sheet1/B1"] != [2]string{"2026-01-05", "String"} ||
+		found["/Sheet1/C1"] != [2]string{"7", "Number"} || found["/Sheet1/D1"][0] != "" {
+		t.Fatalf("typed cells = %v", found)
+	}
+}
+
+func TestReadsLeaveTheSavedFileAsItWas(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	session := commandSession(t, ctx, root)
+	book := filepath.Join(root, "book.xlsx")
+	mustCall(t, ctx, session, createTool, map[string]any{"file": book})
+	mustCall(t, ctx, session, setTool, map[string]any{"file": book, "path": "/Sheet1/A1",
+		"props": []any{map[string]any{"name": "value", "value": "Keep"}}})
+	if err := os.Chmod(book, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(book, 0o600) })
+	before, err := os.ReadFile(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outline := mustJSON(t, mustCall(t, ctx, session, viewTool, map[string]any{"file": book, "mode": "outline"}))
+	if !strings.Contains(outline, "File: book.xlsx") || strings.Contains(outline, ".ofrt-") {
+		t.Fatalf("outline of a read = %s", outline)
+	}
+	if found := cells(mustCall(t, ctx, session, getTool, map[string]any{"file": book, "path": "/Sheet1/A1"})); found["/Sheet1/A1"][0] != "Keep" {
+		t.Fatalf("read = %v", found)
+	}
+	// A file that cannot be replaced is refused before OfficeCLI starts.
+	if _, failure := callCommand(t, ctx, session, setTool, map[string]any{"file": book, "path": "/Sheet1/A1",
+		"props": []any{map[string]any{"name": "value", "value": "x"}}}); !strings.Contains(failure, "writable") {
+		t.Fatalf("a write to a read-only file: %q", failure)
+	}
+	after, err := os.ReadFile(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := os.Stat(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || !latest.ModTime().Equal(info.ModTime()) {
+		t.Fatal("reading the file changed it")
+	}
+}
+
+// cells collects the cells in a get result as path -> {text, type}.
+func cells(result map[string]any) map[string][2]string {
+	found := map[string][2]string{}
+	var walk func(any)
+	walk = func(node any) {
+		switch value := node.(type) {
+		case map[string]any:
+			if value["type"] == "cell" {
+				path, _ := value["path"].(string)
+				text, _ := value["text"].(string)
+				format, _ := value["format"].(map[string]any)
+				kind, _ := format["type"].(string)
+				found[path] = [2]string{text, kind}
+			}
+			for _, child := range value {
+				walk(child)
+			}
+		case []any:
+			for _, child := range value {
+				walk(child)
+			}
+		}
+	}
+	walk(result)
+	return found
+}
+
 func mustJSON(t *testing.T, value any) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)

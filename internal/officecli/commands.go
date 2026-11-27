@@ -1,12 +1,9 @@
 package officecli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -62,14 +59,15 @@ func (err *CommandError) Error() string {
 	return fmt.Sprintf("%s (%s)", strings.Join(failed, "; "), outcome)
 }
 
-// Commands runs items as one OfficeCLI batch on file. OfficeCLI applies every
-// item or none of them and saves the file once, in place.
-func (client *Client) Commands(ctx context.Context, file string, items []map[string]any) ([]CommandResult, CommandSummary, error) {
+// Commands runs items as one OfficeCLI batch on file, stopping at the first
+// item that fails. OfficeCLI applies every item or none of them and saves the
+// file once. The report may hold at most limit bytes.
+func (client *Client) Commands(ctx context.Context, file string, items []map[string]any, limit int) ([]CommandResult, CommandSummary, error) {
 	payload, err := json.Marshal(items)
 	if err != nil {
 		return nil, CommandSummary{}, err
 	}
-	output, runErr := client.runReport(ctx, payload, "batch", file, "--json")
+	output, runErr := client.runOutput(ctx, payload, limit, "batch", file, "--stop-on-error", "--json")
 	var response struct {
 		Success bool `json:"success"`
 		Data    struct {
@@ -102,38 +100,4 @@ func (client *Client) Commands(ctx context.Context, file string, items []map[str
 func (client *Client) Help(ctx context.Context, topic ...string) (string, error) {
 	output, err := client.run(ctx, nil, append([]string{"help"}, topic...)...)
 	return string(output), err
-}
-
-// runReport returns standard output even when OfficeCLI exits with a failure,
-// because a refused batch still reports which item failed.
-func (client *Client) runReport(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	if client.Path == "" {
-		path, err := Resolve()
-		if err != nil {
-			return nil, err
-		}
-		client.Path = path
-	}
-	client.Calls++
-	command, err := backendCommand(ctx, client.Path, args...)
-	if err != nil {
-		return nil, fmt.Errorf("OfficeCLI %s: %w", args[0], err)
-	}
-	command.Env = append(command.Environ(), "OFFICECLI_NO_AUTO_RESIDENT=1")
-	command.Stdin = bytes.NewReader(stdin)
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		return output, fmt.Errorf("OfficeCLI %s: %w", args[0], err)
-	}
-	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = strings.TrimSpace(string(output))
-		}
-		return output, fmt.Errorf("OfficeCLI %s: %w (%s)", args[0], err, detail)
-	}
-	return output, nil
 }

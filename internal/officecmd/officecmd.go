@@ -2,22 +2,29 @@
 // file. It is the command set OfficeRoutines exposes to agents for reading and
 // editing workbooks, documents, and decks element by element.
 //
-// Every call is one OfficeCLI batch: OfficeCLI applies all of its commands or
-// none, then saves the file once, in place. A caller that wants to work on a
-// copy names the copy's path.
+// Every call is one OfficeCLI batch, and OfficeCLI never opens the saved file
+// itself. Reads run on a private copy. Writes run on a working copy beside the
+// locked file; the copy is reopened and must read back as the batch reported
+// before it replaces the file, so a failure at any point leaves the file as it
+// was. A caller that wants to work on a copy names the copy's path.
 package officecmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
+	"officeroutines/internal/data"
 	"officeroutines/internal/filescope"
 	"officeroutines/internal/officecli"
+	"officeroutines/internal/staging"
 )
 
 const (
@@ -31,6 +38,8 @@ const (
 	MaxTextLength = 100_000
 	// MaxDepth bounds get's child levels.
 	MaxDepth = 8
+	// MaxOutputBytes bounds what one batch may return.
+	MaxOutputBytes = 1 << 20
 )
 
 // Prop is one element property. Exactly one of Text, Number, or Boolean is set.
@@ -85,8 +94,10 @@ var (
 	// enumerated value on others.
 	maybeSourceProps = map[string]bool{"data": true, "path": true, "source": true}
 	propName         = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,127}$`)
-	urlScheme        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
-	windowsDrive     = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	// A worksheet cell or rectangular range, such as /Sheet1/A1 or /Sheet1/A1:C4.
+	cellRange    = regexp.MustCompile(`(?i)^/[^/]+/[A-Z]{1,3}[1-9][0-9]{0,6}(?::[A-Z]{1,3}[1-9][0-9]{0,6})?$`)
+	urlScheme    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+	windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
 
 // ReadOnly reports whether every command only reads.
@@ -124,8 +135,8 @@ func Validate(commands []Command) error {
 	return nil
 }
 
-// Run applies commands to file as one batch. Commands that change the file
-// require it to be closed in Office.
+// Run applies commands to a saved file as one batch. Commands that change the
+// file require it to be closed in Office.
 func Run(ctx context.Context, client *officecli.Client, file string, commands []Command) (Result, error) {
 	if len(commands) == 0 {
 		return Result{}, fmt.Errorf("send between 1 and %d commands", MaxCommands)
@@ -137,23 +148,182 @@ func Run(ctx context.Context, client *officecli.Client, file string, commands []
 	if err != nil {
 		return Result{}, err
 	}
+	excel := strings.EqualFold(filepath.Ext(path), ".xlsx")
 	items := make([]map[string]any, len(commands))
 	for i, command := range commands {
-		if items[i], err = command.item(ctx); err != nil {
+		if items[i], err = command.item(ctx, excel); err != nil {
 			return Result{}, fmt.Errorf("command %d: %w", i+1, err)
 		}
 	}
-	readOnly := ReadOnly(commands)
-	if !readOnly {
-		// OfficeCLI opens the file exclusively while it writes, which is also
-		// what keeps a concurrent recipe replay or batch out.
-		if err := checkClosed(path); err != nil {
-			return Result{}, err
+	result := Result{File: path, Commands: len(commands)}
+	if ReadOnly(commands) {
+		err := readCopy(ctx, path, func(working string) error {
+			results, summary, err := client.Commands(ctx, working, items, MaxOutputBytes)
+			result.Results, result.Summary = relocate(results, working, path), summary
+			if refused := (*officecli.CommandError)(nil); errors.As(err, &refused) {
+				refused.File, refused.Results = path, relocate(refused.Results, working, path)
+			}
+			return err
+		})
+		return result, err
+	}
+	if err := checkClosed(path); err != nil {
+		return Result{}, err
+	}
+	err = staging.EditOfficeFile(ctx, path, func(working string) error {
+		verification := verificationItems(commands)
+		results, _, err := client.Commands(ctx, working, append(items, verification...), MaxOutputBytes)
+		var refused *officecli.CommandError
+		if errors.As(err, &refused) {
+			// The working copy is discarded, so the saved file is unchanged
+			// whichever command failed.
+			refused.File, refused.Summary.RolledBack = path, true
+			refused.Results = relocate(callerResults(refused.Results, len(items)), working, path)
+			if !anyFailed(refused.Results) {
+				return unverified(path)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		expected := results[len(items):]
+		reopened, _, err := client.Commands(ctx, working, verification, MaxOutputBytes)
+		if err != nil || !sameReadback(expected, reopened) {
+			return unverified(path)
+		}
+		count := len(items)
+		result.Results = relocate(results[:count], working, path)
+		result.Summary = officecli.CommandSummary{Total: count, Executed: count, Succeeded: count}
+		return nil
+	})
+	if err != nil {
+		return Result{File: path, Commands: len(commands)}, err
+	}
+	result.Saved = true
+	return result, nil
+}
+
+// readCopy runs read on a private copy of path, so OfficeCLI never opens the
+// saved file.
+func readCopy(ctx context.Context, path string, read func(working string) error) error {
+	directory, err := os.MkdirTemp("", ".ofrt-read-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	working := filepath.Join(directory, filepath.Base(path))
+	if err := data.CopySaved(ctx, path, working); err != nil {
+		return err
+	}
+	return read(working)
+}
+
+func unverified(path string) error {
+	return fmt.Errorf("the changed copy did not read back as OfficeCLI reported, so %s was left as it was", filepath.Base(path))
+}
+
+// verificationItems read back what a batch changed: the outline, and, when no
+// command moved or removed elements, every element the batch set.
+func verificationItems(commands []Command) []map[string]any {
+	items := []map[string]any{{"command": "view", "mode": "outline"}}
+	for _, command := range commands {
+		switch command.Command {
+		case "add", "remove", "move", "swap":
+			// Structural commands can change what an earlier path names.
+			return items
 		}
 	}
-	results, summary, err := client.Commands(ctx, path, items)
-	result := Result{File: path, Results: results, Summary: summary, Commands: len(commands), Saved: err == nil && !readOnly}
-	return result, err
+	seen := map[string]bool{}
+	for _, command := range commands {
+		if command.Command == "set" && !seen[command.Path] {
+			seen[command.Path] = true
+			items = append(items, map[string]any{"command": "get", "path": command.Path, "depth": 0})
+		}
+	}
+	return items
+}
+
+// sameReadback compares the readback taken inside the batch with the one taken
+// after reopening the saved copy.
+func sameReadback(expected, reopened []officecli.CommandResult) bool {
+	if len(expected) != len(reopened) {
+		return false
+	}
+	for i := range expected {
+		if !expected[i].Success || !reopened[i].Success {
+			return false
+		}
+		if bytes.Equal(expected[i].Output, reopened[i].Output) {
+			continue
+		}
+		var a, b any
+		if json.Unmarshal(expected[i].Output, &a) != nil || json.Unmarshal(reopened[i].Output, &b) != nil {
+			return false
+		}
+		if i == 0 {
+			a, b = outlineBody(a), outlineBody(b)
+		}
+		if !reflect.DeepEqual(a, b) {
+			return false
+		}
+	}
+	return true
+}
+
+// outlineBody drops the outline's first line, where OfficeCLI can name its
+// own temporary file while it saves.
+func outlineBody(value any) any {
+	if text, ok := value.(string); ok && strings.HasPrefix(text, "File: ") {
+		_, body, _ := strings.Cut(text, "\n")
+		return body
+	}
+	return value
+}
+
+// callerResults keeps the results of the caller's commands, dropping the
+// readback items appended after them.
+func callerResults(results []officecli.CommandResult, count int) []officecli.CommandResult {
+	kept := results[:0:0]
+	for _, result := range results {
+		if result.Index < count {
+			kept = append(kept, result)
+		}
+	}
+	return kept
+}
+
+func anyFailed(results []officecli.CommandResult) bool {
+	for _, result := range results {
+		if !result.Success {
+			return true
+		}
+	}
+	return false
+}
+
+// relocate names the saved file rather than a working copy in each output.
+func relocate(results []officecli.CommandResult, working, path string) []officecli.CommandResult {
+	from, to := jsonText(working), jsonText(path)
+	for i := range results {
+		output := bytes.ReplaceAll(results[i].Output, from, to)
+		// An outline starts with the file OfficeCLI had open, which while it
+		// saves is a temporary file of its own.
+		var text string
+		if json.Unmarshal(output, &text) == nil && strings.HasPrefix(text, "File: ") {
+			header := "File: " + filepath.Base(path)
+			if _, body, found := strings.Cut(text, "\n"); found {
+				header += "\n" + body
+			}
+			output, _ = json.Marshal(header)
+		}
+		results[i].Output = output
+	}
+	return results
+}
+
+func jsonText(text string) []byte {
+	encoded, _ := json.Marshal(text)
+	return encoded[1 : len(encoded)-1]
 }
 
 // Create makes a new, empty document at file. The extension chooses its kind.
@@ -358,7 +528,7 @@ func (c Command) validate() error {
 
 // item converts a validated command to an OfficeCLI batch item and checks
 // every file a property would load.
-func (c Command) item(ctx context.Context) (map[string]any, error) {
+func (c Command) item(ctx context.Context, excel bool) (map[string]any, error) {
 	item := map[string]any{"command": c.Command}
 	for field, value := range map[string]string{"path": c.Path, "parent": c.Parent, "type": c.Type,
 		"selector": c.Selector, "from": c.From, "to": c.To, "path2": c.Path2, "after": c.After,
@@ -376,6 +546,12 @@ func (c Command) item(ctx context.Context) (map[string]any, error) {
 	if c.Depth != nil {
 		item["depth"] = *c.Depth
 	}
+	if excel && c.Command == "set" && len(c.Props) == 1 && strings.EqualFold(c.Props[0].Name, "value") && cellRange.MatchString(c.Path) {
+		// OfficeCLI parses a bare value, so numeric-looking text would become a
+		// number. State the type the caller chose; empty text clears the cell.
+		item["props"] = officecli.CellProperties(c.Props[0].cell())
+		return item, nil
+	}
 	if len(c.Props) != 0 {
 		props := make(map[string]any, len(c.Props))
 		for _, prop := range c.Props {
@@ -388,6 +564,19 @@ func (c Command) item(ctx context.Context) (map[string]any, error) {
 		item["props"] = props
 	}
 	return item, nil
+}
+
+// cell is a cell value with the type the caller gave it; empty text clears.
+func (p Prop) cell() any {
+	switch {
+	case p.Number != nil:
+		return *p.Number
+	case p.Boolean != nil:
+		return *p.Boolean
+	case *p.Text == "":
+		return nil
+	}
+	return *p.Text
 }
 
 func (p Prop) value(ctx context.Context) (any, error) {

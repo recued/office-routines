@@ -106,12 +106,6 @@ func (client *Client) Batch(ctx context.Context, file string, edits []Edit) erro
 	return nil
 }
 
-// BatchCommands runs a validated batch on a caller-owned working file. Keep
-// stdout on failure because OfficeCLI reports the failed command there.
-func (client *Client) BatchCommands(ctx context.Context, file string, payload []byte, outputLimit int) ([]byte, error) {
-	return client.runOutput(ctx, payload, outputLimit, "batch", file, "--stop-on-error", "--json")
-}
-
 var elementName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 func (client *Client) DocumentHelp(ctx context.Context, format, element string) (json.RawMessage, error) {
