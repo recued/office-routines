@@ -118,7 +118,7 @@ func runJob(args []string) int {
 func runJobMCP(args []string) int {
 	flags := flag.NewFlagSet("ofrt job mcp", flag.ContinueOnError)
 	budget := flags.Int("cache-bytes", data.DefaultCacheBytes, "RAM cache budget in bytes, or 0 to disable")
-	excel := flags.String("excel", appconfig.Env("EXCEL_CONNECTION"), "Excel companion connection file")
+	excel := flags.String("excel", appconfig.Env("EXCEL_CONNECTION"), "Office companion connection file")
 	recipeDirectory := flags.String("recipes", "", "directory for saved Office recipes")
 	var httpOptions jobmcp.HTTPOptions
 	flags.StringVar(&httpOptions.Listen, "listen", "", "serve Streamable HTTP MCP at host:port/mcp instead of stdio")

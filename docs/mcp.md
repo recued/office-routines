@@ -295,7 +295,7 @@ the folders it may change, for example
 ## Use a connected Office document
 
 1. Run `ofrt` MCP and the Office companion on the same computer. Open the
-   document and connect its add-in pane.
+   document and connect its OfficeRoutines add-in pane.
    [Excel setup](live-excel.md#build-and-connect) · [Word and PowerPoint setup](live-documents.md)
 2. Add `--excel /path/to/office-connection.json` to the MCP startup
    arguments. Use the private connection file from the local companion.
@@ -303,6 +303,100 @@ the folders it may change, for example
 3. In the recipe tool call, pass the connected file's path or alias as
    `workbook` for Excel or `document` for Word and PowerPoint. Save the
    verified edits in Office.
+
+## Read and edit a document from MCP
+
+Use the same MCP connection for saved files and open Office documents.
+For a saved file, use its full path on the OfficeRoutines computer and
+the default `saved` backend. For an open document, set `backend` to
+`live` and use its connected path or alias as `file`. Live reads reflect
+unsaved edits. Save verified live edits in Office.
+
+| Tool | Use |
+| --- | --- |
+| `officeroutines_help` | With `backend: "live"`, list connected documents and their available modes, selectors, and write properties. Optionally pass `file`, `format`, or `element` to narrow the list. For saved files, pass `format` and optionally `element` to look up OfficeCLI paths and properties. |
+| `officeroutines_view` | Inspect the document outline with `mode: "outline"`. |
+| `officeroutines_query` | Find elements and usable paths by `selector`. |
+| `officeroutines_get` | Read an element by `path`. Omit the path for the live outline. |
+| `officeroutines_set` | Change one element with typed `props` and return a batch receipt. |
+| `officeroutines_batch` | Execute ordered commands against one document. |
+| `officeroutines_read_batch_run` | Recover the outcome by `run_id` and the original backend. |
+
+Successful single reads return the payload in `result`. A batch returns
+payloads in command order in `results`.
+
+### Live selectors and properties
+
+| App | Overview and query | Get and set |
+| --- | --- | --- |
+| Excel | View `outline` or query `sheet` and `table` for worksheet names and table ranges. | Use a path such as `/Sheet1/B2:C4`. ExcelApi 1.16 is required for cell and range access. |
+| Word | View `outline` or `text`, or query `field` for uniquely tagged plain-text controls in the body. | Use a discovered path such as `/fields/Customer%20Name`. Set a single-line string through the `text` property. Editing requires a standalone, unbound control and Track Changes off. |
+| PowerPoint | View `outline` or `text`, or query `shape` for uniquely named shapes with single-line text. | Use a discovered path such as `/fields/Quarter%20Title`. Set a single-line string through the `text` property. |
+
+Live queries accept a type alone or a case-sensitive name selector such
+as `table[name=Sales]`. Use the paths returned by the pane. Structural
+commands such as `add` and `remove` use the saved backend.
+
+To change a named Word field with `officeroutines_set`, pass the following
+arguments after connecting the document under the alias `sales-letter`.
+
+```json
+{
+  "backend": "live",
+  "file": "sales-letter",
+  "path": "/fields/Customer%20Name",
+  "props": [{"name": "text", "value": "North"}],
+  "run_id": "sales-letter-update-1"
+}
+```
+
+## Apply a document batch
+
+Send one batch to `officeroutines_batch`. The default `saved` backend
+uses the full path of a closed XLSX, DOCX, or PPTX file. A batch can
+read with `get`, `query`, and `view` or edit with `set`, `add`,
+`remove`, `move`, and `swap`. The edit commands accept document-local
+properties and element paths. Source-file imports belong in a separate
+job.
+
+For a saved write, OfficeRoutines locks the file and applies the commands
+to a working copy. It checks each command outcome, reopens the copy,
+and compares the saved outline. For batches of property edits without
+structural changes, it also compares the edited elements. Then it checks
+that the original is still current and replaces it. A failure before
+replacement discards the working copy.
+
+Send the same live commands individually or as a batch. In Excel, live
+`get` reads a cell or range. Live `set` accepts one `value` property
+and fills the specified cell or range. Use
+`value` for text, `number` for a number, or `boolean` for a boolean.
+An empty text value clears the cell. Formula cells are read targets.
+
+```json
+{
+  "backend": "live",
+  "file": "sales-report",
+  "run_id": "sales-review-2026-11",
+  "commands": [
+    {"command": "set", "path": "/Sheet1/B2", "props": [{"name": "value", "number": 1500}]},
+    {"command": "get", "path": "/Sheet1/B2:C4"}
+  ]
+}
+```
+
+The companion captures the original cell values or named text, applies
+the edits, and verifies the readback. If a step fails after writing,
+the pane attempts to restore the original values wherever it can
+identify the batch's changes. A conflicting user edit or a lost
+connection can leave the outcome `unconfirmed`. Live verification and
+rollback cover the supported values and text.
+
+The result reports `verified`, `rolled_back`, `failed` before any
+changes, or `unconfirmed`. It includes the failed command number when
+known. Read the outcome with `officeroutines_read_batch_run` after a
+lost reply. Supply `run_id` before a write so you can look it up even if
+the first reply is lost. Repeating the same request and run ID returns
+the recorded status. A different batch must use a different ID.
 
 ## Repeat a data job from one connection
 

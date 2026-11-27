@@ -106,10 +106,15 @@ Connect any client that supports MCP over stdio. Set its command to
 apply them, and recover a stored run outcome.
 [Local MCP setup](docs/mcp.md#connect-to-another-local-mcp-client)
 
+With a connected Office pane, an agent can read unsaved Excel values,
+tagged Word fields, and named PowerPoint shapes. It can also batch edits
+and get a verified outcome.
+[Live document tools](docs/mcp.md#read-and-edit-a-document-from-mcp)
+
 ## Remote MCP
 
 An agent on another computer can run jobs against allowed folders or
-apply a recipe to an open Office document. Start OfficeRoutines' HTTPS
+read, edit, and run recipes on connected Office documents. Start OfficeRoutines' HTTPS
 listener on the computer with the files. For live edits, keep the
 document's OfficeRoutines pane connected there.
 

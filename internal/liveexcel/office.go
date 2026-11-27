@@ -53,13 +53,6 @@ type officeReply struct {
 	Saved   bool                      `json:"saved,omitempty"`
 }
 
-// ConnectedDocument is a document whose pane is connected to the companion.
-type ConnectedDocument struct {
-	Document string    `json:"document"`
-	App      ooxml.App `json:"app"`
-	Alias    string    `json:"alias,omitempty"`
-}
-
 func (s *service) office(w http.ResponseWriter, r *http.Request) {
 	var request officeRequest
 	if err := decodeRequest(w, r, &request, maxFrameBytes-1024); err != nil {
@@ -72,35 +65,6 @@ func (s *service) office(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(result)
-}
-
-func (s *service) documents(w http.ResponseWriter, r *http.Request) {
-	var request struct{}
-	if err := decodeRequest(w, r, &request, 1024); err != nil {
-		replyError(w, err)
-		return
-	}
-	_ = json.NewEncoder(w).Encode(frame{Type: "done", Binding: "documents", Documents: s.workbooks.documents()})
-}
-
-// documents lists the connected documents, sorted by path.
-func (h *hub) documents() []ConnectedDocument {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	listed := make([]ConnectedDocument, 0, len(h.peers))
-	for path, p := range h.peers {
-		if p.revoked.Load() || strings.HasPrefix(path, "session:") {
-			continue
-		}
-		select {
-		case <-p.ready:
-		default:
-			continue
-		}
-		listed = append(listed, ConnectedDocument{Document: path, App: p.app, Alias: p.alias})
-	}
-	slices.SortFunc(listed, func(a, b ConnectedDocument) int { return strings.Compare(a.Document, b.Document) })
-	return listed
 }
 
 func (h *hub) office(ctx context.Context, request officeRequest) (frame, error) {
@@ -150,7 +114,7 @@ func (h *hub) office(ctx context.Context, request officeRequest) (frame, error) 
 		var err error
 		if p.app == ooxml.SlidesApp {
 			// PowerPoint add-ins cannot save, so the companion asks PowerPoint.
-			err = saveInDesktopApp(ctx, p.app, h.pathOf(p, document))
+			err = saveInDesktopApp(ctx, p.app, p.file)
 		} else {
 			_, err = h.run(ctx, document, command{Type: "office-save"}, nil)
 		}
@@ -160,18 +124,6 @@ func (h *hub) office(ctx context.Context, request officeRequest) (frame, error) 
 		result.Saved = true
 	}
 	return frame{Type: "done", Binding: p.binding, Office: result}, nil
-}
-
-// pathOf is the file path a connected pane registered with.
-func (h *hub) pathOf(p *peer, fallback string) string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for path, candidate := range h.peers {
-		if candidate == p {
-			return path
-		}
-	}
-	return fallback
 }
 
 // rollBack undoes the commands a failed transaction applied, newest first.
@@ -209,21 +161,15 @@ func (c *Client) Office(ctx context.Context, document string, commands []officec
 	return result, nil
 }
 
-// Documents lists the documents whose panes are connected.
-func (c *Client) Documents(ctx context.Context) ([]ConnectedDocument, error) {
-	reply, err := c.call(ctx, "documents", struct{}{}, nil)
-	return reply.Documents, err
-}
-
 // Connected reports the connected document at path, if its pane is connected.
 func (c *Client) Connected(ctx context.Context, path string) (officecmd.OpenDocument, bool, error) {
-	documents, err := c.Documents(ctx)
+	documents, err := c.LiveDocuments(ctx, "")
 	if err != nil {
 		return officecmd.OpenDocument{}, false, err
 	}
 	for _, document := range documents {
-		if sameFile(document.Document, path) {
-			return officecmd.OpenDocument{Path: document.Document, App: string(document.App)}, true, nil
+		if sameFile(document.File, path) {
+			return officecmd.OpenDocument{Path: document.File, App: string(document.App)}, true, nil
 		}
 	}
 	return officecmd.OpenDocument{}, false, nil
@@ -232,13 +178,14 @@ func (c *Client) Connected(ctx context.Context, path string) (officecmd.OpenDocu
 // SameName reports a connected document with path's file name at another path:
 // Office opens one file of a given name at a time.
 func (c *Client) SameName(ctx context.Context, path string) (string, error) {
-	documents, err := c.Documents(ctx)
+	documents, err := c.LiveDocuments(ctx, "")
 	if err != nil {
 		return "", err
 	}
 	for _, document := range documents {
-		if !sameFile(document.Document, path) && strings.EqualFold(filepath.Base(document.Document), filepath.Base(path)) {
-			return document.Document, nil
+		if filepath.IsAbs(document.File) && !sameFile(document.File, path) &&
+			strings.EqualFold(filepath.Base(document.File), filepath.Base(path)) {
+			return document.File, nil
 		}
 	}
 	return "", nil

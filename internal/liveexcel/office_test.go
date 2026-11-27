@@ -57,8 +57,8 @@ func TestLiveDocumentCommandsAreOneTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	documents, err := client.Documents(ctx)
-	if err != nil || len(documents) != 1 || documents[0].Document != canonical || documents[0].App != "excel" {
+	documents, err := client.LiveDocuments(ctx, "")
+	if err != nil || len(documents) != 1 || documents[0].File != canonical || documents[0].App != "excel" {
 		t.Fatalf("connected documents = %+v, %v", documents, err)
 	}
 	if _, ok, err := client.Connected(ctx, path); err != nil || !ok {

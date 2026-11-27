@@ -47,7 +47,6 @@ func TestToolDiscovery(t *testing.T) {
 	if !slices.Equal(names, expected) {
 		t.Fatalf("discovered tools: %v", names)
 	}
-
 }
 
 func TestRecipeDiscoveryAndExport(t *testing.T) {

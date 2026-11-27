@@ -85,7 +85,8 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     first.get('#pair-code').value = 'initial-code';
     await first.get('#connection').submit({ preventDefault() {} });
     const paired = sockets.at(-1);
-    assert.deepEqual(paired.hello(), { protocol: 1, document: catalog, workbook: '', pair_code: 'initial-code' });
+    const documentTools = { document_tools: true, cell_values: true };
+    assert.deepEqual(paired.hello(), { protocol: 1, document: catalog, workbook: '', pair_code: 'initial-code', ...documentTools });
     paired.receive({ type: 'ready', binding: 'first', workbook: '/tmp/catalog.xlsx', enrollment: 'saved-credential' });
     assert.equal(first.get('#pair-code').value, '');
     assert.equal(first.get('#connection').hidden, true);
@@ -96,14 +97,14 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     await pending.shift()();
     const reconnected = sockets.at(-1);
     assert.notEqual(reconnected, paired);
-    assert.deepEqual(reconnected.hello(), { protocol: 1, document: catalog, workbook: '', enrollment: 'saved-credential' });
+    assert.deepEqual(reconnected.hello(), { protocol: 1, document: catalog, workbook: '', enrollment: 'saved-credential', ...documentTools });
 
     const report = 'file:///tmp/report.xlsx';
     const file = { url: report };
     const second = await loadPane('report', file);
     const automatic = sockets.at(-1);
     assert.notEqual(automatic, reconnected);
-    assert.deepEqual(automatic.hello(), { protocol: 1, document: report, workbook: '', enrollment: 'saved-credential' });
+    assert.deepEqual(automatic.hello(), { protocol: 1, document: report, workbook: '', enrollment: 'saved-credential', ...documentTools });
     automatic.receive({ type: 'ready', binding: 'report', workbook: '/tmp/report.xlsx' });
     second.get('#alias').value = 'report';
     second.get('#alias').input();
@@ -132,7 +133,7 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     assert.equal(storage.has('officerelay.workbook-connection.v1:' + report), false);
     await reopened.get('#reconnect').click();
     const restored = sockets.at(-1);
-    assert.deepEqual(restored.hello(), { protocol: 1, document: report, workbook: 'report', enrollment: 'saved-credential' });
+    assert.deepEqual(restored.hello(), { protocol: 1, document: report, workbook: 'report', enrollment: 'saved-credential', ...documentTools });
     restored.receive({ type: 'ready', binding: 'new-report', workbook: '/tmp/report.xlsx', alias: 'report' });
     assert.equal(reopened.get('#workbook-id').textContent, '/tmp/report.xlsx (report)');
 
@@ -141,5 +142,5 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     await new Promise(setImmediate);
     assert.equal(restored.readyState, 3);
     await pending.shift()();
-    assert.deepEqual(sockets.at(-1).hello(), { protocol: 1, document: file.url, workbook: '', enrollment: 'saved-credential' });
+    assert.deepEqual(sockets.at(-1).hello(), { protocol: 1, document: file.url, workbook: '', enrollment: 'saved-credential', ...documentTools });
 });

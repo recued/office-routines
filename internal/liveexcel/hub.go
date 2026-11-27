@@ -56,16 +56,19 @@ type hub struct {
 const pairingCodeLifetime = 10 * time.Minute
 
 type peer struct {
-	conn     *websocket.Conn
-	binding  string
-	app      ooxml.App
-	alias    string // guarded by hub.mu
-	revision atomic.Uint64
-	revoked  atomic.Bool
-	ready    chan struct{}
-	closed   chan struct{}
-	mu       sync.Mutex
-	pending  *exchange
+	conn          *websocket.Conn
+	file          string
+	binding       string
+	app           ooxml.App
+	documentTools bool
+	cellValues    bool
+	alias         string // guarded by hub.mu
+	revision      atomic.Uint64
+	revoked       atomic.Bool
+	ready         chan struct{}
+	closed        chan struct{}
+	mu            sync.Mutex
+	pending       *exchange
 }
 
 type exchange struct {
@@ -108,7 +111,8 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 		_ = wsjson.Write(ctx, conn, reply)
 		return
 	}
-	p := &peer{conn: conn, binding: rand.Text(), alias: identity.alias, app: identity.app, ready: make(chan struct{}), closed: make(chan struct{})}
+	p := &peer{conn: conn, file: identity.workbook, binding: rand.Text(), alias: identity.alias, app: identity.app,
+		documentTools: request.DocumentTools, cellValues: request.CellValues, ready: make(chan struct{}), closed: make(chan struct{})}
 	if h.peers[identity.workbook] != nil {
 		h.mu.Unlock()
 		_ = wsjson.Write(ctx, conn, frame{Type: "error", Code: "workbook_connected", Message: "This workbook already has a connection."})
@@ -324,12 +328,8 @@ func (h *hub) lookup(workbook string) (*peer, error) {
 		p = h.peers[path]
 	}
 	h.mu.Unlock()
-	if p != nil && !p.revoked.Load() {
-		select {
-		case <-p.ready:
-			return p, nil
-		default:
-		}
+	if p != nil && p.connected() {
+		return p, nil
 	}
 	return nil, fmt.Errorf("live document %q is disconnected; connect its OfficeRoutines pane", workbook)
 }
@@ -378,7 +378,8 @@ func (p *peer) version() data.LiveVersion {
 func (h *hub) run(ctx context.Context, workbook string, request command, batch func(frame) error) (frame, error) {
 	write := request.Patch != nil && !request.Patch.Preview || request.Text != nil && !request.Text.Preview ||
 		request.Office != nil && (len(request.Office.Undo) != 0 || !officecmd.ReadOnly(request.Office.Commands)) ||
-		request.Type == "office-save"
+		request.Type == "office-save" ||
+		request.DocumentBatch != nil && request.DocumentBatch.Writes()
 	officeCommand := strings.HasPrefix(request.Type, "office")
 	select {
 	case h.active <- struct{}{}:
@@ -398,6 +399,13 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 	app := ooxml.Excel
 	if request.Text != nil {
 		app = request.Text.App
+	}
+	if request.DocumentBatch != nil {
+		app = p.app
+		if err := p.validateDocumentBatch(*request.DocumentBatch); err != nil {
+			return frame{}, err
+		}
+		request.Revision = p.revision.Load()
 	}
 	if !officeCommand && p.app != app {
 		return frame{}, fmt.Errorf("connect a %s document for this operation", app)
@@ -462,7 +470,7 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 				return frame{}, lostReply(workbook, write, errors.New("unexpected Excel response"))
 			}
 		case <-p.closed:
-			return frame{}, lostReply(workbook, write, errors.New("Excel pane disconnected"))
+			return frame{}, lostReply(workbook, write, errors.New("Office pane disconnected"))
 		case <-deadline.Done():
 			_ = p.conn.CloseNow()
 			return frame{}, lostReply(workbook, write, deadline.Err())
@@ -474,7 +482,7 @@ func lostReply(workbook string, write bool, err error) error {
 	if write {
 		return &unverifiedWrite{workbook: workbook, cause: err}
 	}
-	return fmt.Errorf("live workbook %q snapshot ended: %w", workbook, err)
+	return fmt.Errorf("live document %q operation ended: %w", workbook, err)
 }
 
 type unverifiedWrite struct {
@@ -486,7 +494,7 @@ func (err *unverifiedWrite) Error() string {
 	if err.workbook == "" {
 		return err.cause.Error()
 	}
-	return fmt.Sprintf("live workbook %q write outcome could not be verified; inspect the table before retrying: %v", err.workbook, err.cause)
+	return fmt.Sprintf("live document %q write outcome could not be verified. Inspect the document before retrying: %v", err.workbook, err.cause)
 }
 
 func (err *unverifiedWrite) Unwrap() error { return err.cause }

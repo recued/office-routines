@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"officeroutines/internal/data"
+	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/ooxml"
 )
 
@@ -13,46 +14,52 @@ const (
 )
 
 type hello struct {
-	Version    int       `json:"protocol"`
-	Workbook   string    `json:"workbook,omitempty"`
-	PairCode   string    `json:"pair_code,omitempty"`
-	Document   string    `json:"document,omitempty"`
-	Enrollment string    `json:"enrollment,omitempty"`
-	App        ooxml.App `json:"app,omitempty"`
+	Version       int       `json:"protocol"`
+	Workbook      string    `json:"workbook,omitempty"`
+	PairCode      string    `json:"pair_code,omitempty"`
+	Document      string    `json:"document,omitempty"`
+	Enrollment    string    `json:"enrollment,omitempty"`
+	App           ooxml.App `json:"app,omitempty"`
+	DocumentTools bool      `json:"document_tools,omitempty"`
+	CellValues    bool      `json:"cell_values,omitempty"`
 }
 
 type command struct {
-	Type   string          `json:"type"`
-	ID     string          `json:"id"`
-	Tables []string        `json:"tables,omitempty"`
-	Patch  *data.LivePatch `json:"patch,omitempty"`
-	Text   *textRequest    `json:"text,omitempty"`
-	Office *officeFrame    `json:"office,omitempty"`
+	Type          string                 `json:"type"`
+	ID            string                 `json:"id"`
+	Tables        []string               `json:"tables,omitempty"`
+	Patch         *data.LivePatch        `json:"patch,omitempty"`
+	Text          *textRequest           `json:"text,omitempty"`
+	Office        *officeFrame           `json:"office,omitempty"`
+	DocumentBatch *documentbatch.Request `json:"document_batch,omitempty"`
+	Revision      uint64                 `json:"revision,omitempty"`
 }
 
 type frame struct {
-	Type         string              `json:"type"`
-	ID           string              `json:"id,omitempty"`
-	Binding      string              `json:"binding,omitempty"`
-	Workbook     string              `json:"workbook,omitempty"`
-	Alias        string              `json:"alias,omitempty"`
-	Enrollment   string              `json:"enrollment,omitempty"`
-	Revision     uint64              `json:"revision"`
-	Batch        *data.LiveBatch     `json:"batch,omitempty"`
-	Syncs        int                 `json:"office_syncs,omitempty"`
-	Rows         int                 `json:"rows,omitempty"`
-	Cells        int                 `json:"cells,omitempty"`
-	Message      string              `json:"message,omitempty"`
-	Code         string              `json:"code,omitempty"`
-	Uncertain    bool                `json:"uncertain,omitempty"`
-	Recipe       *recipeRequest      `json:"recipe,omitempty"`
-	Recipes      *recipeReply        `json:"recipes,omitempty"`
-	PairingCode  string              `json:"pairing_code,omitempty"`
-	Picker       bool                `json:"picker,omitempty"`
-	DesktopApp   bool                `json:"desktop_app,omitempty"`
-	WorkbookJobs bool                `json:"workbook_jobs,omitempty"`
-	Job          json.RawMessage     `json:"job,omitempty"`
-	Text         []ooxml.TextChange  `json:"text,omitempty"`
-	Office       *officeReply        `json:"office,omitempty"`
-	Documents    []ConnectedDocument `json:"documents,omitempty"`
+	Type            string                 `json:"type"`
+	ID              string                 `json:"id,omitempty"`
+	Binding         string                 `json:"binding,omitempty"`
+	Workbook        string                 `json:"workbook,omitempty"`
+	Alias           string                 `json:"alias,omitempty"`
+	Enrollment      string                 `json:"enrollment,omitempty"`
+	Revision        uint64                 `json:"revision"`
+	Batch           *data.LiveBatch        `json:"batch,omitempty"`
+	Syncs           int                    `json:"office_syncs,omitempty"`
+	Rows            int                    `json:"rows,omitempty"`
+	Cells           int                    `json:"cells,omitempty"`
+	Message         string                 `json:"message,omitempty"`
+	Code            string                 `json:"code,omitempty"`
+	Uncertain       bool                   `json:"uncertain,omitempty"`
+	Recipe          *recipeRequest         `json:"recipe,omitempty"`
+	Recipes         *recipeReply           `json:"recipes,omitempty"`
+	PairingCode     string                 `json:"pairing_code,omitempty"`
+	Picker          bool                   `json:"picker,omitempty"`
+	DesktopApp      bool                   `json:"desktop_app,omitempty"`
+	WorkbookJobs    bool                   `json:"workbook_jobs,omitempty"`
+	Job             json.RawMessage        `json:"job,omitempty"`
+	Text            []ooxml.TextChange     `json:"text,omitempty"`
+	Office          *officeReply           `json:"office,omitempty"`
+	DocumentOutcome *documentbatch.Outcome `json:"document_outcome,omitempty"`
+	BatchReceipt    *documentbatch.Receipt `json:"batch_receipt,omitempty"`
+	LiveDocuments   *[]LiveDocument        `json:"live_documents,omitempty"`
 }

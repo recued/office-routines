@@ -17,6 +17,7 @@ import (
 
 	"officeroutines/internal/appconfig"
 	"officeroutines/internal/data"
+	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/officecmd"
 )
 
@@ -116,6 +117,9 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	if office, ok := args.(officeRequest); ok {
 		writing = office.Save || !officecmd.ReadOnly(office.Commands)
 	}
+	if batch, ok := args.(documentbatch.Request); ok {
+		writing = batch.Writes()
+	}
 	c.once.Do(func() { c.err = c.configure() })
 	if c.err != nil {
 		return frame{}, c.err
@@ -149,8 +153,18 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 		}
 		switch message.Type {
 		case "done":
-			control := op == "pairing-code" || op == "forget-excel"
-			if response.StatusCode == http.StatusOK && ((control && message.PairingCode != "") || (!control && message.Binding != "")) {
+			var valid bool
+			switch op {
+			case "pairing-code", "forget-excel":
+				valid = message.PairingCode != ""
+			case "document-batch", "document-batch-run":
+				valid = message.BatchReceipt != nil
+			case "live-documents":
+				valid = message.LiveDocuments != nil
+			default:
+				valid = message.Binding != ""
+			}
+			if response.StatusCode == http.StatusOK && valid {
 				return message, nil
 			}
 		case "batch":
@@ -175,5 +189,5 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 }
 
 func unconfirmedReply(err error) error {
-	return &unverifiedWrite{cause: fmt.Errorf("live write outcome could not be verified; inspect the table before retrying: %w", err)}
+	return &unverifiedWrite{cause: fmt.Errorf("live write outcome could not be verified. Inspect the document before retrying: %w", err)}
 }

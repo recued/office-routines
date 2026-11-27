@@ -279,18 +279,8 @@ func savedScalar(cell ooxml.ExcelCell) (any, error) {
 func writeSaved(ctx context.Context, client *officecli.Client, file string, patch data.LivePatch, before savedPlan) error {
 	edits := make([]officecli.Edit, 0, len(before.cells))
 	for _, cell := range before.cells {
-		var props map[string]any
-		switch cell.want.(type) {
-		case nil:
-			props = map[string]any{"clear": true}
-		case float64:
-			props = map[string]any{"value": cell.want, "type": "number"}
-		case bool:
-			props = map[string]any{"value": cell.want, "type": "boolean"}
-		case string:
-			props = map[string]any{"value": cell.want, "type": "string"}
-		}
-		edits = append(edits, officecli.Edit{Command: "set", Path: "/" + before.table.Sheet + "/" + cell.address, Props: props})
+		edits = append(edits, officecli.Edit{Command: "set", Path: "/" + before.table.Sheet + "/" + cell.address,
+			Props: officecli.CellProperties(cell.want)})
 	}
 	if err := client.Batch(ctx, file, edits); err != nil {
 		return err

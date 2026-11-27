@@ -289,7 +289,9 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/patch", s.patch)
 	mux.HandleFunc("POST /v1/document-text", s.documentText)
 	mux.HandleFunc("POST /v1/office", s.office)
-	mux.HandleFunc("POST /v1/documents", s.documents)
+	mux.HandleFunc("POST /v1/document-batch", s.documentBatch)
+	mux.HandleFunc("POST /v1/document-batch-run", s.documentBatchRun)
+	mux.HandleFunc("POST /v1/live-documents", s.liveDocuments)
 	mux.HandleFunc("POST /v1/pairing-code", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(frame{Type: "done", PairingCode: s.workbooks.pairingCode()})
 	})
