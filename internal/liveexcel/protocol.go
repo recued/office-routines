@@ -49,6 +49,7 @@ type frame struct {
 	Cells           int                    `json:"cells,omitempty"`
 	Message         string                 `json:"message,omitempty"`
 	Code            string                 `json:"code,omitempty"`
+	FailedStep      int                    `json:"failed_step,omitempty"`
 	Uncertain       bool                   `json:"uncertain,omitempty"`
 	Recipe          *recipeRequest         `json:"recipe,omitempty"`
 	Recipes         *recipeReply           `json:"recipes,omitempty"`

@@ -3,10 +3,12 @@ package jobmcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/filescope"
 	"officeroutines/internal/liveexcel"
 	"officeroutines/internal/officecli"
@@ -25,7 +27,11 @@ const (
 	createTool = "officeroutines_create"
 	helpTool   = "officeroutines_help"
 	saveTool   = "officeroutines_save"
+	runTool    = "officeroutines_read_batch_run"
 )
+
+// runIDPattern is the run ID rule receipts share with recipe runs.
+const runIDPattern = `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`
 
 type getRequest struct {
 	File  string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file"`
@@ -48,6 +54,7 @@ type setRequest struct {
 	Path  string           `json:"path" jsonschema:"Element path, such as /Sheet1/B2, /body/p[1], or /slide[1]/shape[1]"`
 	Props []officecmd.Prop `json:"props" jsonschema:"Properties to write"`
 	Save  *bool            `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
+	RunID string           `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
 }
 
 type addRequest struct {
@@ -60,12 +67,14 @@ type addRequest struct {
 	Before string           `json:"before,omitempty" jsonschema:"Place before this element path"`
 	Props  []officecmd.Prop `json:"props,omitempty" jsonschema:"Properties of the new element"`
 	Save   *bool            `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
+	RunID  string           `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
 }
 
 type removeRequest struct {
-	File string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
-	Path string `json:"path" jsonschema:"Path of the element to remove, such as /Sheet1/row[3], /body/p[2], or /slide[2]"`
-	Save *bool  `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
+	File  string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
+	Path  string `json:"path" jsonschema:"Path of the element to remove, such as /Sheet1/row[3], /body/p[2], or /slide[2]"`
+	Save  *bool  `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
+	RunID string `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
 }
 
 type moveRequest struct {
@@ -76,12 +85,14 @@ type moveRequest struct {
 	After  string `json:"after,omitempty" jsonschema:"Place after this element path"`
 	Before string `json:"before,omitempty" jsonschema:"Place before this element path"`
 	Save   *bool  `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
+	RunID  string `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
 }
 
 type batchRequest struct {
 	File     string              `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
 	Commands []officecmd.Command `json:"commands" jsonschema:"Commands to apply in order, all or none"`
 	Save     *bool               `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
+	RunID    string              `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
 }
 
 type createRequest struct {
@@ -92,20 +103,30 @@ type saveRequest struct {
 	File string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file open in Office"`
 }
 
+type runRequest struct {
+	RunID string `json:"run_id" jsonschema:"The run_id of an earlier change"`
+}
+
 type helpRequest struct {
 	Format  string `json:"format,omitempty" jsonschema:"docx, xlsx, or pptx. Omit to list the commands"`
 	Element string `json:"element,omitempty" jsonschema:"Element type, such as cell, paragraph, or shape. Needs format"`
 }
 
 // commandResult is a call's outcome on the wire. Output is the element data an
-// item read, or OfficeCLI's confirmation of an edit.
+// item read, or OfficeCLI's confirmation of an edit. A change also carries its
+// run ID and status: verified, rolled_back (nothing was changed), failed, or
+// unconfirmed (check the document); a failed step counts from 1.
 type commandResult struct {
-	File     string          `json:"file"`
-	Saved    bool            `json:"saved"`
-	Live     bool            `json:"live,omitempty"`
-	Commands int             `json:"commands"`
-	Results  []commandOutput `json:"results"`
-	Note     string          `json:"note,omitempty"`
+	File       string          `json:"file"`
+	Saved      bool            `json:"saved"`
+	Live       bool            `json:"live,omitempty"`
+	Commands   int             `json:"commands"`
+	Results    []commandOutput `json:"results"`
+	Note       string          `json:"note,omitempty"`
+	RunID      string          `json:"run_id,omitempty"`
+	Status     string          `json:"status,omitempty"`
+	FailedStep int             `json:"failed_step,omitempty"`
+	Message    string          `json:"message,omitempty"`
 }
 
 type commandOutput struct {
@@ -124,7 +145,7 @@ type helpResult struct {
 	Text string `json:"text"`
 }
 
-func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan struct{}, excelConnection string) {
+func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan struct{}, excelConnection string, store documentbatch.Store) {
 	channels := func() (officecmd.Channels, func()) {
 		channels := officecmd.Channels{OfficeCLI: &officecli.Client{}, Open: officecmd.DefaultOpener}
 		if excelConnection == "" {
@@ -151,17 +172,52 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 		if err != nil {
 			return nil, commandResult{}, err
 		}
-		wire := commandResult{File: result.File, Saved: result.Saved, Live: result.Live, Commands: result.Commands, Note: result.Note}
-		for _, item := range result.Results {
-			output := commandOutput{Index: item.Index, Success: item.Success, Error: item.Error}
-			if len(item.Output) != 0 {
-				if err := json.Unmarshal(item.Output, &output.Output); err != nil {
-					output.Output = string(item.Output)
-				}
-			}
-			wire.Results = append(wire.Results, output)
+		return nil, wireResult(result), nil
+	}
+	// change records a change under its run ID before it runs, so a repeated
+	// call or a lost reply finds the outcome instead of applying it again.
+	change := func(ctx context.Context, file string, commands []officecmd.Command, save *bool, runID string) (*mcp.CallToolResult, commandResult, error) {
+		if err := officecmd.Validate(commands); err != nil {
+			return nil, commandResult{}, err
 		}
-		return nil, wire, nil
+		if officecmd.ReadOnly(commands) {
+			return run(ctx, file, commands, save)
+		}
+		select {
+		case active <- struct{}{}:
+			defer func() { <-active }()
+		case <-ctx.Done():
+			return nil, commandResult{}, ctx.Err()
+		}
+		if runID == "" {
+			runID = documentbatch.NewRunID()
+		}
+		routes, done := channels()
+		defer done()
+		var result officecmd.Result
+		record := struct {
+			File     string              `json:"file"`
+			Commands []officecmd.Command `json:"commands"`
+			Save     *bool               `json:"save,omitempty"`
+		}{file, commands, save}
+		receipt, err := store.Run(runID, file, record, func() documentbatch.Receipt {
+			var err error
+			result, err = officecmd.Dispatch(scope.Context(ctx), routes,
+				officecmd.Request{File: file, Commands: commands, Save: save, RunID: runID})
+			return receiptOf(result, err)
+		})
+		if err != nil {
+			return nil, commandResult{}, err
+		}
+		wire := wireResult(result)
+		wire.File, wire.Saved, wire.Live, wire.Commands = receipt.File, receipt.Saved, receipt.Backend == "live", len(commands)
+		wire.RunID, wire.Status, wire.FailedStep = receipt.RunID, receipt.Status, receipt.FailedStep
+		if receipt.Status != documentbatch.Verified {
+			wire.Message = receipt.Message
+		} else if wire.Note == "" {
+			wire.Note = receipt.Message
+		}
+		return &mcp.CallToolResult{IsError: receipt.Status != documentbatch.Verified}, wire, nil
 	}
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(server, &mcp.Tool{
@@ -190,15 +246,15 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 		Description: "Change properties of one element in an Excel, Word, or PowerPoint file: a cell's value or formula, a paragraph's text or style, a shape's text or fill. Each property gives exactly one of value (text), number, or boolean. Pictures and data load only from saved files in the allowed folders. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
 		InputSchema: commandSchema[setRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request setRequest) (*mcp.CallToolResult, commandResult, error) {
-		return run(ctx, request.File, []officecmd.Command{{Command: "set", Path: request.Path, Props: request.Props}}, request.Save)
+		return change(ctx, request.File, []officecmd.Command{{Command: "set", Path: request.Path, Props: request.Props}}, request.Save, request.RunID)
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        addTool,
 		Description: "Add an element to an Excel, Word, or PowerPoint file: a row, cell, or sheet; a paragraph or table; a slide or shape. Name its parent and type, or copy an element with from. Position it with one of index, after, or before. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
 		InputSchema: commandSchema[addRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request addRequest) (*mcp.CallToolResult, commandResult, error) {
-		return run(ctx, request.File, []officecmd.Command{{Command: "add", Parent: request.Parent, Type: request.Type,
-			From: request.From, Index: request.Index, After: request.After, Before: request.Before, Props: request.Props}}, request.Save)
+		return change(ctx, request.File, []officecmd.Command{{Command: "add", Parent: request.Parent, Type: request.Type,
+			From: request.From, Index: request.Index, After: request.After, Before: request.Before, Props: request.Props}}, request.Save, request.RunID)
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        removeTool,
@@ -206,22 +262,22 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: jsonschema.Ptr(true)},
 		InputSchema: commandSchema[removeRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request removeRequest) (*mcp.CallToolResult, commandResult, error) {
-		return run(ctx, request.File, []officecmd.Command{{Command: "remove", Path: request.Path}}, request.Save)
+		return change(ctx, request.File, []officecmd.Command{{Command: "remove", Path: request.Path}}, request.Save, request.RunID)
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        moveTool,
 		Description: "Move one element of an Excel, Word, or PowerPoint file to another position or parent, such as reordering slides or paragraphs. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
 		InputSchema: commandSchema[moveRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request moveRequest) (*mcp.CallToolResult, commandResult, error) {
-		return run(ctx, request.File, []officecmd.Command{{Command: "move", Path: request.Path, To: request.To,
-			Index: request.Index, After: request.After, Before: request.Before}}, request.Save)
+		return change(ctx, request.File, []officecmd.Command{{Command: "move", Path: request.Path, To: request.To,
+			Index: request.Index, After: request.After, Before: request.Before}}, request.Save, request.RunID)
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        batchTool,
 		Description: "Apply several commands to one Excel, Word, or PowerPoint file in one pass. Each command is get, query, view, set, add, remove, move, or swap with that command's fields. If any command fails, none are applied and the file is unchanged. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
 		InputSchema: commandSchema[batchRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request batchRequest) (*mcp.CallToolResult, commandResult, error) {
-		return run(ctx, request.File, request.Commands, request.Save)
+		return change(ctx, request.File, request.Commands, request.Save, request.RunID)
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        createTool,
@@ -272,6 +328,71 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 		}
 		return nil, commandResult{File: result.File, Saved: result.Saved, Live: result.Live, Note: result.Note}, nil
 	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name: runTool,
+		Description: "Look up how an earlier change ended by its run_id: verified, rolled_back (nothing was changed), failed, " +
+			"or unconfirmed (check the document), with the file and whether the change was saved. After a lost reply, " +
+			"read the outcome here instead of repeating the change.",
+		Annotations: readOnly, InputSchema: commandSchema[runRequest](),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, request runRequest) (*mcp.CallToolResult, documentbatch.Receipt, error) {
+		receipt, err := store.Read(request.RunID)
+		if excelConnection != "" && (err != nil || receipt.Status == documentbatch.Unconfirmed) {
+			// The companion keeps its own record of changes to open documents,
+			// which outlives a reply this server never received.
+			live := liveexcel.NewClient(excelConnection)
+			defer live.Close()
+			if recorded, liveErr := live.OfficeRun(ctx, request.RunID); liveErr == nil {
+				return nil, recorded, nil
+			}
+		}
+		if err != nil {
+			return nil, documentbatch.Receipt{}, err
+		}
+		if receipt.Backend != "live" {
+			if _, err := filescope.Destination(scope.Context(ctx), receipt.File); err != nil {
+				return nil, documentbatch.Receipt{}, err
+			}
+		}
+		return nil, receipt, nil
+	})
+}
+
+// wireResult puts a call's results on the wire.
+func wireResult(result officecmd.Result) commandResult {
+	wire := commandResult{File: result.File, Saved: result.Saved, Live: result.Live, Commands: result.Commands, Note: result.Note}
+	for _, item := range result.Results {
+		output := commandOutput{Index: item.Index, Success: item.Success, Error: item.Error}
+		if len(item.Output) != 0 {
+			if err := json.Unmarshal(item.Output, &output.Output); err != nil {
+				output.Output = string(item.Output)
+			}
+		}
+		wire.Results = append(wire.Results, output)
+	}
+	return wire
+}
+
+// receiptOf records how a change ended, and on which channel.
+func receiptOf(result officecmd.Result, err error) documentbatch.Receipt {
+	receipt := documentbatch.Receipt{File: result.File, Backend: "saved", Saved: result.Saved}
+	if result.Live {
+		receipt.Backend = "live"
+	}
+	if err == nil {
+		receipt.Status, receipt.Message = documentbatch.Verified, result.Note
+		return receipt
+	}
+	var undone *officecmd.Undone
+	switch {
+	case liveexcel.WriteUnconfirmed(err):
+		receipt.Status, receipt.Backend = documentbatch.Unconfirmed, "live"
+	case errors.As(err, &undone):
+		receipt.Status, receipt.FailedStep = documentbatch.RolledBack, undone.Step
+	default:
+		receipt.Status = documentbatch.Failed
+	}
+	receipt.Message = err.Error()
+	return receipt
 }
 
 // commandSchema derives a tool's input schema and makes it closed and
@@ -301,6 +422,8 @@ func tightenCommandSchema(schema *jsonschema.Schema) {
 			field.Minimum, field.Maximum = jsonschema.Ptr(0.0), jsonschema.Ptr(float64(officecmd.MaxDepth))
 		case "save":
 			field.Type, field.Types = "boolean", nil
+		case "run_id":
+			field.Pattern, field.MaxLength = runIDPattern, jsonschema.Ptr(64)
 		case "mode":
 			field.Enum = []any{"text", "annotated", "outline", "stats", "issues"}
 		case "format":

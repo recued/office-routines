@@ -260,6 +260,56 @@ func TestReadsLeaveTheSavedFileAsItWas(t *testing.T) {
 	}
 }
 
+func TestARunIDAppliesAChangeOnce(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	session := commandSession(t, ctx, root)
+	book := filepath.Join(root, "book.xlsx")
+	mustCall(t, ctx, session, createTool, map[string]any{"file": book})
+	first := map[string]any{"file": book, "path": "/Sheet1/A1", "run_id": "edit-1",
+		"props": []any{map[string]any{"name": "value", "value": "First"}}}
+	if done := mustCall(t, ctx, session, setTool, first); done["status"] != "verified" || done["run_id"] != "edit-1" {
+		t.Fatalf("first change = %v", done)
+	}
+	mustCall(t, ctx, session, setTool, map[string]any{"file": book, "path": "/Sheet1/A1",
+		"props": []any{map[string]any{"name": "value", "value": "Other"}}})
+	// The repeat returns the recorded outcome and leaves the later edit alone.
+	if again := mustCall(t, ctx, session, setTool, first); again["status"] != "verified" || again["results"] != nil {
+		t.Fatalf("repeated change = %v", again)
+	}
+	if found := cells(mustCall(t, ctx, session, getTool, map[string]any{"file": book, "path": "/Sheet1/A1"})); found["/Sheet1/A1"][0] != "Other" {
+		t.Fatalf("the repeated run ID applied the change again: %v", found)
+	}
+	other := map[string]any{"file": book, "path": "/Sheet1/A1", "run_id": "edit-1",
+		"props": []any{map[string]any{"name": "value", "value": "Third"}}}
+	if _, failure := callCommand(t, ctx, session, setTool, other); !strings.Contains(failure, "different batch") {
+		t.Fatalf("a run ID reused for another change: %q", failure)
+	}
+
+	_, failure := callCommand(t, ctx, session, batchTool, map[string]any{"file": book, "run_id": "edit-2", "commands": []any{
+		map[string]any{"command": "set", "path": "/Sheet1/B1", "props": []any{map[string]any{"name": "value", "value": "x"}}},
+		map[string]any{"command": "set", "path": "/NoSuchSheet/A1", "props": []any{map[string]any{"name": "value", "value": "x"}}},
+	}})
+	var refused map[string]any
+	if err := json.Unmarshal([]byte(failure), &refused); err != nil || refused["status"] != "rolled_back" || refused["failed_step"] != float64(2) {
+		t.Fatalf("a refused batch = %q, %v", failure, err)
+	}
+	canonical, err := filepath.EvalSymlinks(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recorded := mustCall(t, ctx, session, runTool, map[string]any{"run_id": "edit-1"}); recorded["status"] != "verified" ||
+		recorded["backend"] != "saved" || recorded["saved"] != true || recorded["file"] != canonical {
+		t.Fatalf("recorded edit-1 = %v", recorded)
+	}
+	if recorded := mustCall(t, ctx, session, runTool, map[string]any{"run_id": "edit-2"}); recorded["status"] != "rolled_back" || recorded["failed_step"] != float64(2) {
+		t.Fatalf("recorded edit-2 = %v", recorded)
+	}
+	if _, failure := callCommand(t, ctx, session, runTool, map[string]any{"run_id": "never"}); !strings.Contains(failure, "no change with run ID") {
+		t.Fatalf("an unknown run ID: %q", failure)
+	}
+}
+
 // cells collects the cells in a get result as path -> {text, type}.
 func cells(result map[string]any) map[string][2]string {
 	found := map[string][2]string{}

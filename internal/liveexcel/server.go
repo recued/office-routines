@@ -21,6 +21,7 @@ import (
 
 	"officeroutines/internal/appconfig"
 	"officeroutines/internal/data"
+	"officeroutines/internal/officecmd"
 	"officeroutines/internal/ooxml"
 	"officeroutines/internal/publish"
 	"officeroutines/internal/recipes"
@@ -289,6 +290,7 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/patch", s.patch)
 	mux.HandleFunc("POST /v1/document-text", s.documentText)
 	mux.HandleFunc("POST /v1/office", s.office)
+	mux.HandleFunc("POST /v1/office-run", s.officeRun)
 	mux.HandleFunc("POST /v1/document-batch", s.documentBatch)
 	mux.HandleFunc("POST /v1/document-batch-run", s.documentBatchRun)
 	mux.HandleFunc("POST /v1/live-documents", s.liveDocuments)
@@ -409,5 +411,11 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, target any, limit int
 }
 
 func replyError(w http.ResponseWriter, err error) {
-	_ = json.NewEncoder(w).Encode(frame{Type: "error", Message: err.Error(), Uncertain: WriteUnconfirmed(err)})
+	message := frame{Type: "error", Message: err.Error(), Uncertain: WriteUnconfirmed(err)}
+	// A transaction that was undone keeps its failed step across the wire.
+	var undone *officecmd.Undone
+	if !message.Uncertain && errors.As(err, &undone) {
+		message.Code, message.FailedStep = "rolled_back", undone.Step
+	}
+	_ = json.NewEncoder(w).Encode(message)
 }

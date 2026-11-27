@@ -31,8 +31,22 @@ func (s *service) documentBatch(w http.ResponseWriter, r *http.Request) {
 		replyError(w, fmt.Errorf("the Office pane accepts live batches"))
 		return
 	}
-	receipt, err := s.batchStore().Run(request, func() documentbatch.Outcome {
-		reply, err := s.workbooks.run(r.Context(), request.File, command{Type: "document-batch", DocumentBatch: &request}, nil)
+	if request.RunID == "" {
+		request.RunID = documentbatch.NewRunID()
+	}
+	receipt, err := s.batchStore().Run(request.RunID, request.File, request, func() documentbatch.Receipt {
+		return documentbatch.Receipt{Backend: "live", Outcome: s.liveOutcome(r.Context(), request)}
+	})
+	if err != nil {
+		replyError(w, err)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(frame{Type: "done", BatchReceipt: &receipt})
+}
+
+func (s *service) liveOutcome(ctx context.Context, request documentbatch.Request) documentbatch.Outcome {
+	return func() documentbatch.Outcome {
+		reply, err := s.workbooks.run(ctx, request.File, command{Type: "document-batch", DocumentBatch: &request}, nil)
 		if err != nil {
 			status := documentbatch.Failed
 			if WriteUnconfirmed(err) {
@@ -57,12 +71,7 @@ func (s *service) documentBatch(w http.ResponseWriter, r *http.Request) {
 			status = documentbatch.Unconfirmed
 		}
 		return documentbatch.Outcome{Status: status, Message: "the Office pane returned an invalid batch outcome"}
-	})
-	if err != nil {
-		replyError(w, err)
-		return
-	}
-	_ = json.NewEncoder(w).Encode(frame{Type: "done", BatchReceipt: &receipt})
+	}()
 }
 
 func (s *service) documentBatchRun(w http.ResponseWriter, r *http.Request) {

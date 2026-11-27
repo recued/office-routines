@@ -25,6 +25,7 @@ type fakeCall struct {
 	document string
 	commands int
 	save     bool
+	runID    string
 }
 
 func (f *fakeLive) Connected(_ context.Context, path string) (OpenDocument, bool, error) {
@@ -35,10 +36,10 @@ func (f *fakeLive) Connected(_ context.Context, path string) (OpenDocument, bool
 
 func (f *fakeLive) SameName(context.Context, string) (string, error) { return f.sameName, nil }
 
-func (f *fakeLive) Office(_ context.Context, document string, commands []Command, save bool) (Result, error) {
+func (f *fakeLive) Office(_ context.Context, document string, commands []Command, save bool, runID string) (Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fakeCall{document, len(commands), save})
+	f.calls = append(f.calls, fakeCall{document, len(commands), save, runID})
 	return Result{File: document, Live: true, Saved: save, Commands: len(commands)}, nil
 }
 
@@ -71,13 +72,13 @@ func TestAConnectedDocumentIsChangedInOffice(t *testing.T) {
 	if result, err := Dispatch(t.Context(), channels, Request{File: file, Commands: setCell}); err != nil || !result.Live || !result.Saved {
 		t.Fatalf("saved live change = %+v, %v", result, err)
 	}
-	if _, err := Dispatch(t.Context(), channels, Request{File: file, Commands: setCell, Save: &keep}); err != nil {
+	if _, err := Dispatch(t.Context(), channels, Request{File: file, Commands: setCell, Save: &keep, RunID: "edit-2"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Dispatch(t.Context(), channels, Request{File: file, Commands: getCell}); err != nil {
 		t.Fatal(err)
 	}
-	want := []fakeCall{{file, 1, true}, {file, 1, false}, {file, 1, false}}
+	want := []fakeCall{{file, 1, true, ""}, {file, 1, false, "edit-2"}, {file, 1, false, ""}}
 	if len(live.calls) != 3 || live.calls[0] != want[0] || live.calls[1] != want[1] || live.calls[2] != want[2] {
 		t.Fatalf("companion calls = %+v", live.calls)
 	}

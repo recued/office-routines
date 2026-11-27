@@ -122,6 +122,17 @@ type Result struct {
 	Note     string                    `json:"note,omitempty"`
 }
 
+// Undone reports commands that ran and were undone, or ran on a copy that was
+// discarded: the document is as it was. Step is the failed command's number,
+// from 1, or 0 when no single command failed.
+type Undone struct {
+	Step int
+	Err  error
+}
+
+func (err *Undone) Error() string { return err.Err.Error() }
+func (err *Undone) Unwrap() error { return err.Err }
+
 // Validate checks every command of a request.
 func Validate(commands []Command) error {
 	if len(commands) > MaxCommands {
@@ -170,7 +181,9 @@ func Run(ctx context.Context, client *officecli.Client, file string, commands []
 	if err := checkClosed(path); err != nil {
 		return Result{}, err
 	}
+	started := false
 	err = staging.EditOfficeFile(ctx, path, func(working string) error {
+		started = true
 		verification := verificationItems(commands)
 		results, _, err := client.Commands(ctx, working, append(items, verification...), MaxOutputBytes)
 		var refused *officecli.CommandError
@@ -197,10 +210,27 @@ func Run(ctx context.Context, client *officecli.Client, file string, commands []
 		return nil
 	})
 	if err != nil {
+		if started {
+			// Commands ran on the working copy, which was discarded.
+			err = &Undone{Step: failedStep(err), Err: err}
+		}
 		return Result{File: path, Commands: len(commands)}, err
 	}
 	result.Saved = true
 	return result, nil
+}
+
+// failedStep is the number of the first command OfficeCLI refused, or 0.
+func failedStep(err error) int {
+	var refused *officecli.CommandError
+	if errors.As(err, &refused) {
+		for _, result := range refused.Results {
+			if !result.Success {
+				return result.Index + 1
+			}
+		}
+	}
+	return 0
 }
 
 // readCopy runs read on a private copy of path, so OfficeCLI never opens the

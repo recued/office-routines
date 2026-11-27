@@ -40,8 +40,9 @@ type Live interface {
 	// SameName reports a connected document with path's name at another path.
 	SameName(ctx context.Context, path string) (string, error)
 	// Office applies commands to a connected document as one transaction and
-	// saves it when save is true. With no commands it only saves.
-	Office(ctx context.Context, document string, commands []Command, save bool) (Result, error)
+	// saves it when save is true. With no commands it only saves. A non-empty
+	// runID has the companion record the outcome under it.
+	Office(ctx context.Context, document string, commands []Command, save bool, runID string) (Result, error)
 }
 
 // Opener opens a saved file in its Office app.
@@ -64,6 +65,9 @@ type Request struct {
 	// Save false keeps a change on screen in Office without saving it. Absent
 	// saves the change.
 	Save *bool
+	// RunID, when set, names the change in the companion's own record, so its
+	// outcome survives a lost reply.
+	RunID string
 }
 
 // Dispatch runs a request on the channel the file's state calls for.
@@ -81,7 +85,7 @@ func Dispatch(ctx context.Context, channels Channels, request Request) (Result, 
 	readOnly := ReadOnly(request.Commands)
 	save := request.Save == nil || *request.Save
 	if document, ok := connected(ctx, channels, path); ok {
-		return channels.Live.Office(ctx, document.Path, request.Commands, save && !readOnly)
+		return live(channels.Live.Office(ctx, document.Path, request.Commands, save && !readOnly, request.RunID))
 	}
 	if _, open := ownerFile(path); open {
 		if readOnly {
@@ -100,7 +104,13 @@ func Dispatch(ctx context.Context, channels Channels, request Request) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	return channels.Live.Office(ctx, document.Path, request.Commands, false)
+	return live(channels.Live.Office(ctx, document.Path, request.Commands, false, request.RunID))
+}
+
+// live marks a result, failed or not, as coming from the document open in Office.
+func live(result Result, err error) (Result, error) {
+	result.Live = true
+	return result, err
 }
 
 // SaveDocument saves a document open in Office with its pane connected. A
@@ -111,7 +121,7 @@ func SaveDocument(ctx context.Context, channels Channels, file string) (Result, 
 		return Result{}, err
 	}
 	if document, ok := connected(ctx, channels, path); ok {
-		return channels.Live.Office(ctx, document.Path, nil, true)
+		return live(channels.Live.Office(ctx, document.Path, nil, true, ""))
 	}
 	if _, open := ownerFile(path); open {
 		return Result{}, fmt.Errorf("%s is open in %s without its OfficeRoutines pane. Save it there, or open the pane and try again",

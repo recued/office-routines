@@ -71,7 +71,7 @@ func TestLiveDocumentCommandsAreOneTransaction(t *testing.T) {
 	run := func(commands []officecmd.Command, save bool) chan officeOutcome {
 		done := make(chan officeOutcome, 1)
 		go func() {
-			result, err := client.Office(ctx, path, commands, save)
+			result, err := client.Office(ctx, path, commands, save, "")
 			done <- officeOutcome{result, err}
 		}()
 		return done

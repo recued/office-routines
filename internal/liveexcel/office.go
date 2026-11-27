@@ -14,12 +14,14 @@ package liveexcel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/officecli"
 	"officeroutines/internal/officecmd"
 	"officeroutines/internal/ooxml"
@@ -31,6 +33,11 @@ type officeRequest struct {
 	Document string              `json:"document"`
 	Commands []officecmd.Command `json:"commands,omitempty"`
 	Save     bool                `json:"save,omitempty"`
+	RunID    string              `json:"run_id,omitempty"`
+}
+
+type officeRunRequest struct {
+	RunID string `json:"run_id"`
 }
 
 // officeFrame is a command to the pane: commands to apply, undo steps to
@@ -59,12 +66,78 @@ func (s *service) office(w http.ResponseWriter, r *http.Request) {
 		replyError(w, err)
 		return
 	}
-	result, err := s.workbooks.office(r.Context(), request)
+	if request.RunID == "" {
+		result, err := s.workbooks.office(r.Context(), request)
+		if err != nil {
+			replyError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(result)
+		return
+	}
+	// The companion keeps its own record of a named change, so its outcome
+	// survives a reply lost on the way back to the MCP server.
+	var result frame
+	var failure error
+	ran := false
+	_, err := s.officeRuns().Run(request.RunID, request.Document, request, func() documentbatch.Receipt {
+		ran = true
+		result, failure = s.workbooks.office(r.Context(), request)
+		return officeReceipt(result, failure)
+	})
+	switch {
+	case err != nil:
+		replyError(w, err)
+	case !ran:
+		replyError(w, fmt.Errorf("run ID %q was already used; read its outcome with officeroutines_read_batch_run", request.RunID))
+	case failure != nil:
+		replyError(w, failure)
+	default:
+		_ = json.NewEncoder(w).Encode(result)
+	}
+}
+
+// officeReceipt records how a change to an open document ended.
+func officeReceipt(result frame, err error) documentbatch.Receipt {
+	receipt := documentbatch.Receipt{Backend: "live"}
+	if err == nil {
+		receipt.Status = documentbatch.Verified
+		if result.Office != nil {
+			receipt.Saved, receipt.Message = result.Office.Saved, result.Office.Message
+		}
+		return receipt
+	}
+	var undone *officecmd.Undone
+	switch {
+	case WriteUnconfirmed(err):
+		receipt.Status = documentbatch.Unconfirmed
+	case errors.As(err, &undone):
+		receipt.Status, receipt.FailedStep = documentbatch.RolledBack, undone.Step
+	default:
+		receipt.Status = documentbatch.Failed
+	}
+	receipt.Message = err.Error()
+	return receipt
+}
+
+// officeRuns keeps the companion's records apart from the MCP server's, which
+// may share the recipe library.
+func (s *service) officeRuns() documentbatch.Store {
+	return documentbatch.Store{Directory: filepath.Join(s.workbooks.library.BatchRunsDirectory(), "office"), Instance: s.workbooks.instance}
+}
+
+func (s *service) officeRun(w http.ResponseWriter, r *http.Request) {
+	var request officeRunRequest
+	if err := decodeRequest(w, r, &request, 4096); err != nil {
+		replyError(w, err)
+		return
+	}
+	receipt, err := s.officeRuns().Read(request.RunID)
 	if err != nil {
 		replyError(w, err)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(result)
+	_ = json.NewEncoder(w).Encode(frame{Type: "done", BatchReceipt: &receipt})
 }
 
 func (h *hub) office(ctx context.Context, request officeRequest) (frame, error) {
@@ -142,13 +215,14 @@ func (h *hub) rollBack(ctx context.Context, document string, result *officeReply
 				failed+1, reason, err)}
 		}
 	}
-	return fmt.Errorf("command %d: %s (nothing was changed)", failed+1, reason)
+	return &officecmd.Undone{Step: failed + 1, Err: fmt.Errorf("command %d: %s (nothing was changed)", failed+1, reason)}
 }
 
 // Office applies commands to a connected document as one transaction, and
-// saves it when save is true. With no commands it only saves.
-func (c *Client) Office(ctx context.Context, document string, commands []officecmd.Command, save bool) (officecmd.Result, error) {
-	reply, err := c.call(ctx, "office", officeRequest{Document: document, Commands: commands, Save: save}, nil)
+// saves it when save is true. With no commands it only saves. A non-empty
+// runID has the companion record the outcome under it.
+func (c *Client) Office(ctx context.Context, document string, commands []officecmd.Command, save bool, runID string) (officecmd.Result, error) {
+	reply, err := c.call(ctx, "office", officeRequest{Document: document, Commands: commands, Save: save, RunID: runID}, nil)
 	if err != nil {
 		return officecmd.Result{}, err
 	}
@@ -159,6 +233,15 @@ func (c *Client) Office(ctx context.Context, document string, commands []officec
 		result.Note = reply.Office.Message
 	}
 	return result, nil
+}
+
+// OfficeRun returns the companion's record of a change made with a run ID.
+func (c *Client) OfficeRun(ctx context.Context, id string) (documentbatch.Receipt, error) {
+	reply, err := c.call(ctx, "office-run", officeRunRequest{RunID: id}, nil)
+	if err != nil {
+		return documentbatch.Receipt{}, err
+	}
+	return *reply.BatchReceipt, nil
 }
 
 // Connected reports the connected document at path, if its pane is connected.

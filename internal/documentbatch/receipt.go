@@ -15,10 +15,13 @@ import (
 	"officeroutines/internal/publish"
 )
 
+// Receipt records one change: the file, the channel that ran it (saved or
+// live), whether the change was saved, and how it ended.
 type Receipt struct {
 	RunID    string     `json:"run_id"`
 	File     string     `json:"file"`
-	Backend  string     `json:"backend"`
+	Backend  string     `json:"backend,omitempty"`
+	Saved    bool       `json:"saved,omitempty"`
 	Started  time.Time  `json:"started"`
 	Finished *time.Time `json:"finished,omitempty"`
 	Outcome
@@ -35,17 +38,12 @@ type record struct {
 	Digest   string `json:"request_sha256"`
 }
 
-func (request *Request) AssignRunID() {
-	if request.RunID == "" {
-		request.RunID = rand.Text()
-	}
-}
-
-// Run reserves the ID before dispatch. A repeated ID recovers the original
-// outcome, including an interrupted run, without executing the commands again.
-func (store Store) Run(request Request, perform func() Outcome) (Receipt, error) {
-	request.AssignRunID()
-	if !runName.MatchString(request.RunID) {
+// Run reserves id before perform runs, then records what perform reports. A
+// repeated id with the same request returns the recorded outcome without
+// running perform again, including a run whose process ended before it
+// recorded one. The same id with another request is refused.
+func (store Store) Run(id, file string, request any, perform func() Receipt) (Receipt, error) {
+	if !runName.MatchString(id) {
 		return Receipt{}, fmt.Errorf("invalid document batch run ID")
 	}
 	encoded, err := json.Marshal(request)
@@ -54,42 +52,51 @@ func (store Store) Run(request Request, perform func() Outcome) (Receipt, error)
 	}
 	digest := sha256.Sum256(encoded)
 	entry := record{
-		Receipt: Receipt{RunID: request.RunID, File: request.File, Backend: request.Backend, Started: time.Now().UTC(),
-			Outcome: Outcome{Status: "running"}},
+		Receipt:  Receipt{RunID: id, File: file, Started: time.Now().UTC(), Outcome: Outcome{Status: "running"}},
 		Instance: store.Instance, Digest: hex.EncodeToString(digest[:]),
 	}
 	if err := store.write(entry, false); err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			return Receipt{}, err
 		}
-		existing, err := store.read(request.RunID)
+		existing, err := store.read(id)
 		if err != nil {
 			return Receipt{}, err
 		}
 		if existing.Digest != entry.Digest {
-			return Receipt{}, fmt.Errorf("run ID %q belongs to a different batch", request.RunID)
+			return Receipt{}, fmt.Errorf("run ID %q belongs to a different batch", id)
 		}
 		return store.outcome(existing), nil
 	}
 	finished := perform()
 	now := time.Now().UTC()
 	entry.Finished = &now
-	entry.Outcome = finished
+	entry.Backend, entry.Saved, entry.Outcome = finished.Backend, finished.Saved, finished.Outcome
+	if finished.File != "" {
+		entry.File = finished.File
+	}
 	// Keep the recovery record small and avoid persisting cells read as part
 	// of a batch. The original response includes the individual results.
 	entry.Results = nil
 	entry.Message = entry.Message[:min(len(entry.Message), 4096)]
 	if err := store.write(entry, true); err != nil {
 		entry.Status = Unconfirmed
-		entry.Message = fmt.Sprintf("could not persist the outcome of batch %q: %v", request.RunID, err)
+		entry.Message = fmt.Sprintf("could not persist the outcome of batch %q: %v", id, err)
 		return entry.Receipt, nil
 	}
 	entry.Results = finished.Results
 	return entry.Receipt, nil
 }
 
+// NewRunID returns a random run ID.
+func NewRunID() string { return rand.Text() }
+
+// Read returns the recorded outcome of a run.
 func (store Store) Read(id string) (Receipt, error) {
 	entry, err := store.read(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return Receipt{}, fmt.Errorf("no change with run ID %q is recorded", id)
+	}
 	if err != nil {
 		return Receipt{}, err
 	}

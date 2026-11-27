@@ -157,7 +157,7 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 			switch op {
 			case "pairing-code", "forget-excel":
 				valid = message.PairingCode != ""
-			case "document-batch", "document-batch-run":
+			case "document-batch", "document-batch-run", "office-run":
 				valid = message.BatchReceipt != nil
 			case "live-documents":
 				valid = message.LiveDocuments != nil
@@ -177,6 +177,9 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 		case "error":
 			if writing && message.Uncertain {
 				return frame{}, &unverifiedWrite{cause: errors.New(message.Message)}
+			}
+			if message.Code == "rolled_back" {
+				return frame{}, &officecmd.Undone{Step: message.FailedStep, Err: errors.New(message.Message)}
 			}
 			return frame{}, errors.New(message.Message)
 		}
