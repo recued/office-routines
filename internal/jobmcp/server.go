@@ -44,8 +44,13 @@ func NewServer(cache *data.Cache, excelConnection string, library recipes.Librar
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        applyRecipeTool,
-		Description: "Apply a saved OfficeRoutines recipe. For verified copies, pass name (exact recipe name), files (array of saved file paths), and output (new directory). For live replay, pass name and either workbook (Excel path or alias) or document (Word or PowerPoint path or alias). Use parameters for named values, preview=true to check without writing, and a unique run_id to recover a write. Find recipes with officeroutines_list_recipes.",
+		Description: "Apply a saved OfficeRoutines recipe. For verified copies, pass name (exact recipe name), files (array of saved file paths), and output (new directory). For live replay, pass name and either workbook (Excel path or alias) or document (Word or PowerPoint path or alias). Supply named values through parameter_values or parameters. Use preview=true to check without writing and a unique run_id to recover a write. Find recipes with officeroutines_list_recipes.",
+		InputSchema: recipeReplaySchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request recipeReplay) (*mcp.CallToolResult, recipes.Receipt, error) {
+		options, err := request.options()
+		if err != nil {
+			return nil, recipes.Receipt{}, err
+		}
 		select {
 		case active <- struct{}{}:
 			defer func() { <-active }()
@@ -53,8 +58,6 @@ func NewServer(cache *data.Cache, excelConnection string, library recipes.Librar
 			return nil, recipes.Receipt{}, ctx.Err()
 		}
 		ctx = scope.Context(ctx)
-		options := request.options()
-		var err error
 		if options.Output, err = filescope.Destination(ctx, options.Output); err != nil {
 			return nil, recipes.Receipt{}, err
 		}

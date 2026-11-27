@@ -167,7 +167,7 @@ North and South should show **Reviewed** and West should show **Pending**.
 | --- | --- |
 | `officeroutines_list_recipes` | Discover recipes by name, description, Office app, and required parameters. |
 | `officeroutines_read_recipe` | Pass `name` to return the recorded edits as importable recipe JSON. |
-| `officeroutines_apply_recipe` | Pass `name`, a list of saved `files`, and a new `output` directory. Add `preview: true` to check targets before writing. Pass named values in `parameters` when a recipe requires them. |
+| `officeroutines_apply_recipe` | Pass `name`, a list of saved `files`, and a new `output` directory. Add `preview: true` to check targets before writing. Use `parameter_values` for any values the recipe requires. |
 | `officeroutines_read_recipe_run` | Pass `run_id` to recover the stored outcome and look up the result directory or target. |
 | `officeroutines_run_job` | Pass the path to a saved job in `job_path`. Override its inputs with `input_directory` and destination with `output_path` as needed. |
 
@@ -191,6 +191,39 @@ ID to `officeroutines_read_recipe_run` using the same recipe library.
 The stored outcome shows whether the run verified, failed, or remains
 unconfirmed. A repeated ID blocks a second write. For an unconfirmed run,
 inspect the target or output folder before retrying.
+
+### Supply values for a recipe
+
+Use the names from `required_parameters` and include each name once in
+`parameter_values`. Each entry has one value field. Use `value` for
+text, even when it looks like a number. Excel recipes also accept
+`number`, `boolean`, or `clear: true`. Word and PowerPoint recipes
+take text.
+
+```json
+{
+  "parameter_values": [
+    {"name": "branch_code", "value": "001"},
+    {"name": "monthly_total", "number": 1250.5},
+    {"name": "approved", "boolean": false},
+    {"name": "old_note", "clear": true}
+  ]
+}
+```
+
+Use the same format for preview and replay, with saved files or open
+documents. Clients that send a map can still use `parameters`. Choose
+one format per call.
+
+For a Recued pack, declare `parameter_values` as an array with
+`maxItems` up to 2000. Its items are closed objects with `name`
+required and the four value fields optional. Set `name` to a string
+of 1 to 64 characters and `value` to a string of up to 32,767
+characters. Use the corresponding scalar types for the other fields
+and the boolean enum `[true]` for `clear`. List `parameter_values`
+as an editable JSON argument on apply so the approval shows the values.
+OfficeRoutines checks that each entry has exactly one value field and
+that names are unique.
 
 ## Use a connected Office document
 
