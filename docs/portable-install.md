@@ -23,9 +23,11 @@ full executable path for saved-file CLI and MCP jobs.
 
 ## Windows
 
-Open PowerShell in the extracted ZIP directory. The command below sets
-`RemoteSigned` for that PowerShell process. Your organization's app
-and PowerShell policies apply.
+Install Windows builds with the included `install.ps1`. The x64 and
+ARM64 ZIPs ship unsigned. After checking the ZIP's SHA-256 hash, open
+PowerShell in the extracted directory. `RemoteSigned` applies to the
+installer's PowerShell process. Windows and organization policies can
+still restrict execution. [Microsoft PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
 
 ```powershell
 Unblock-File -LiteralPath .\install.ps1, .\office-pilot.ps1, .\office-desktop.ps1
@@ -33,9 +35,10 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1
 & (Join-Path $env:LOCALAPPDATA 'Programs\OfficeRoutines\ofrt.exe') job version
 ```
 
-The installer uses `%LOCALAPPDATA%\Programs\OfficeRoutines` and adds
-it to your PATH on a fresh install. Sign in again if your terminal or
-File Explorer is still using the older PATH.
+The installer verifies the bundled executable and its build identity.
+It installs under `%LOCALAPPDATA%\Programs\OfficeRoutines` and adds
+that directory to your user PATH on a fresh install. Sign in again if
+your terminal or File Explorer is still using the older PATH.
 
 | Install option | Effect |
 | --- | --- |
@@ -46,10 +49,6 @@ File Explorer is still using the older PATH.
 
 Open **OfficeRoutines** from the Start menu to run saved jobs or open an
 XLSX, DOCX, or PPTX in its Office app.
-
-The Windows build is unsigned. You can use the extracted executable by
-its full path when your app policy permits it. [Microsoft
-PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
 
 ### Windows Office test panes
 
@@ -121,5 +120,4 @@ python3 scripts/build-portable.py 0.1.0-rc.19
 
 It builds Windows and Linux archives for amd64 and arm64 and writes the
 checksums and build identity under `dist/portable`. Each archive includes
-the license and notices for the bundled binary. The Windows executable
-is unsigned and can display a SmartScreen warning.
+the license and notices for the bundled binary.

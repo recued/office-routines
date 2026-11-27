@@ -134,6 +134,8 @@ binary and choose a saved job for work they currently script or repeat by hand.
   initial and repeat live timings and saved-file checks.
 - [x] Verify the saved jobs on an initial and a changed second batch.
 - [x] Assign the Recued pack to the peer session.
+- [x] Package unsigned Windows x64 and ARM64 ZIPs with the per-user
+  PowerShell installer.
 
 Power Query provides examples of reusable file discovery, column mappings,
 and merge operations. DuckDB provides a reference for processing larger data
