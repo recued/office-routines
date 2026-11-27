@@ -34,23 +34,23 @@ const (
 const runIDPattern = `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`
 
 type getRequest struct {
-	File  string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file"`
+	File  string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane"`
 	Path  string `json:"path,omitempty" jsonschema:"Element path, such as /Sheet1/A1, /Sheet1/A1:C4, /body/p[1], or /slide[1]/shape[1]. Defaults to the document root"`
 	Depth *int   `json:"depth,omitempty" jsonschema:"Child levels to include (default 1)"`
 }
 
 type queryRequest struct {
-	File     string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file"`
+	File     string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane"`
 	Selector string `json:"selector" jsonschema:"CSS-like selector, such as paragraph, cell, shape, or paragraph[style=Heading1]"`
 }
 
 type viewRequest struct {
-	File string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file"`
+	File string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane"`
 	Mode string `json:"mode" jsonschema:"text, annotated, outline, stats, or issues"`
 }
 
 type setRequest struct {
-	File  string           `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
+	File  string           `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane. To change a copy, name the copy"`
 	Path  string           `json:"path" jsonschema:"Element path, such as /Sheet1/B2, /body/p[1], or /slide[1]/shape[1]"`
 	Props []officecmd.Prop `json:"props" jsonschema:"Properties to write"`
 	Save  *bool            `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
@@ -58,7 +58,7 @@ type setRequest struct {
 }
 
 type addRequest struct {
-	File   string           `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
+	File   string           `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane. To change a copy, name the copy"`
 	Parent string           `json:"parent" jsonschema:"Parent path: a sheet such as /Sheet1, /body in a document, or / for a new slide"`
 	Type   string           `json:"type,omitempty" jsonschema:"Element type, such as row, cell, sheet, paragraph, table, slide, or shape"`
 	From   string           `json:"from,omitempty" jsonschema:"Path of an element in the same file to copy instead of naming a type"`
@@ -71,14 +71,14 @@ type addRequest struct {
 }
 
 type removeRequest struct {
-	File  string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
+	File  string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane. To change a copy, name the copy"`
 	Path  string `json:"path" jsonschema:"Path of the element to remove, such as /Sheet1/row[3], /body/p[2], or /slide[2]"`
 	Save  *bool  `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
 	RunID string `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
 }
 
 type moveRequest struct {
-	File   string `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
+	File   string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane. To change a copy, name the copy"`
 	Path   string `json:"path" jsonschema:"Path of the element to move"`
 	To     string `json:"to,omitempty" jsonschema:"New parent path. Omit to reorder under the current parent"`
 	Index  *int   `json:"index,omitempty" jsonschema:"Zero-based position under the parent"`
@@ -89,7 +89,7 @@ type moveRequest struct {
 }
 
 type batchRequest struct {
-	File     string              `json:"file" jsonschema:"Full path of a saved .xlsx, .docx, or .pptx file. Changes are saved in this file; to change a copy, name the copy"`
+	File     string              `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file, or the alias of a document open in Office with its OfficeRoutines pane. To change a copy, name the copy"`
 	Commands []officecmd.Command `json:"commands" jsonschema:"Commands to apply in order, all or none"`
 	Save     *bool               `json:"save,omitempty" jsonschema:"true (the default) saves the change in the file; false keeps it on screen in Office without saving, opening a closed file there with its OfficeRoutines pane"`
 	RunID    string              `json:"run_id,omitempty" jsonschema:"A unique ID for this change, up to 64 letters, digits, hyphens, or underscores. Repeating a call with the same run_id returns its recorded outcome instead of applying it again; officeroutines_read_batch_run reads it after a lost reply"`
@@ -100,7 +100,7 @@ type createRequest struct {
 }
 
 type saveRequest struct {
-	File string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file open in Office"`
+	File string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file open in Office, or its alias"`
 }
 
 type runRequest struct {
@@ -141,8 +141,14 @@ type createResult struct {
 	Created bool   `json:"created"`
 }
 
+// helpResult is the command reference: text for the commands or a format's
+// elements, OfficeCLI's JSON reference for one element, and the documents open
+// in Office with their pane connected.
 type helpResult struct {
-	Text string `json:"text"`
+	Text      string                   `json:"text,omitempty"`
+	Reference any                      `json:"reference,omitempty"`
+	Documents []liveexcel.LiveDocument `json:"documents,omitempty"`
+	Note      string                   `json:"note,omitempty"`
 }
 
 func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan struct{}, excelConnection string, store documentbatch.Store) {
@@ -243,14 +249,14 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        setTool,
-		Description: "Change properties of one element in an Excel, Word, or PowerPoint file: a cell's value or formula, a paragraph's text or style, a shape's text or fill. Each property gives exactly one of value (text), number, or boolean. Pictures and data load only from saved files in the allowed folders. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
+		Description: "Change properties of one element in an Excel, Word, or PowerPoint file: a cell's value or formula, a paragraph's text or style, a shape's text or fill. Each property gives exactly one of value (text), number, or boolean. Pictures and data load only from saved files in the allowed folders. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only. officeroutines_help lists what each open document's pane can change.",
 		InputSchema: commandSchema[setRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request setRequest) (*mcp.CallToolResult, commandResult, error) {
 		return change(ctx, request.File, []officecmd.Command{{Command: "set", Path: request.Path, Props: request.Props}}, request.Save, request.RunID)
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        addTool,
-		Description: "Add an element to an Excel, Word, or PowerPoint file: a row, cell, or sheet; a paragraph or table; a slide or shape. Name its parent and type, or copy an element with from. Position it with one of index, after, or before. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
+		Description: "Add an element to an Excel, Word, or PowerPoint file: a row, cell, or sheet; a paragraph or table; a slide or shape. Name its parent and type, or copy an element with from. Position it with one of index, after, or before. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only. officeroutines_help lists what each open document's pane can change.",
 		InputSchema: commandSchema[addRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request addRequest) (*mcp.CallToolResult, commandResult, error) {
 		return change(ctx, request.File, []officecmd.Command{{Command: "add", Parent: request.Parent, Type: request.Type,
@@ -258,7 +264,7 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        removeTool,
-		Description: "Delete one element from an Excel, Word, or PowerPoint file: a cell, row, or sheet; a paragraph or table; a slide or shape. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
+		Description: "Delete one element from an Excel, Word, or PowerPoint file: a cell, row, or sheet; a paragraph or table; a slide or shape. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only. officeroutines_help lists what each open document's pane can change.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: jsonschema.Ptr(true)},
 		InputSchema: commandSchema[removeRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request removeRequest) (*mcp.CallToolResult, commandResult, error) {
@@ -266,7 +272,7 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        moveTool,
-		Description: "Move one element of an Excel, Word, or PowerPoint file to another position or parent, such as reordering slides or paragraphs. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
+		Description: "Move one element of an Excel, Word, or PowerPoint file to another position or parent, such as reordering slides or paragraphs. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only. officeroutines_help lists what each open document's pane can change.",
 		InputSchema: commandSchema[moveRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request moveRequest) (*mcp.CallToolResult, commandResult, error) {
 		return change(ctx, request.File, []officecmd.Command{{Command: "move", Path: request.Path, To: request.To,
@@ -274,7 +280,7 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        batchTool,
-		Description: "Apply several commands to one Excel, Word, or PowerPoint file in one pass. Each command is get, query, view, set, add, remove, move, or swap with that command's fields. If any command fails, none are applied and the file is unchanged. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only.",
+		Description: "Apply several commands to one Excel, Word, or PowerPoint file in one pass. Each command is get, query, view, set, add, remove, move, or swap with that command's fields. If any command fails, none are applied and the file is unchanged. A file open in Office with its OfficeRoutines pane is changed there; a closed file is changed directly. save (default true) writes the change to the file; save false keeps it on screen only. officeroutines_help lists what each open document's pane can change.",
 		InputSchema: commandSchema[batchRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request batchRequest) (*mcp.CallToolResult, commandResult, error) {
 		return change(ctx, request.File, request.Commands, request.Save, request.RunID)
@@ -298,16 +304,42 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 		return nil, createResult{File: path, Created: true}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        helpTool,
-		Description: "Look up the document command reference: with no arguments, the commands; with format (docx, xlsx, or pptx), its element types; with format and element, that element's paths and properties.",
+		Name: helpTool,
+		Description: "Look up the document command reference. With no arguments: the commands, and each document open in Office " +
+			"with its OfficeRoutines pane, by path and alias, with the commands, paths, selectors, and properties its pane supports. " +
+			"With format (docx, xlsx, or pptx): its element types. With format and element: that element's paths, operations, and properties.",
 		Annotations: readOnly, InputSchema: commandSchema[helpRequest](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request helpRequest) (*mcp.CallToolResult, helpResult, error) {
 		var client officecli.Client
-		text, err := officecmd.Help(ctx, &client, request.Format, request.Element)
+		var result helpResult
+		if request.Element != "" {
+			reference, err := client.DocumentHelp(ctx, request.Format, request.Element)
+			if err != nil {
+				return nil, helpResult{}, err
+			}
+			if err := json.Unmarshal(reference, &result.Reference); err != nil {
+				return nil, helpResult{}, err
+			}
+			return nil, result, nil
+		}
+		text, err := officecmd.Help(ctx, &client, request.Format, "")
 		if err != nil {
 			return nil, helpResult{}, err
 		}
-		return nil, helpResult{Text: text}, nil
+		result.Text = text
+		if excelConnection != "" && request.Format == "" {
+			live := liveexcel.NewClient(excelConnection)
+			defer live.Close()
+			switch documents, err := live.LiveDocuments(ctx, ""); {
+			case err != nil:
+				result.Note = "The OfficeRoutines companion did not answer, so open documents are not listed."
+			case len(documents) == 0:
+				result.Note = "No document open in Office has its OfficeRoutines pane connected."
+			default:
+				result.Documents = documents
+			}
+		}
+		return nil, result, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        saveTool,

@@ -25,7 +25,7 @@ func TestTheCompanionRecordsNamedChanges(t *testing.T) {
 	root := t.TempDir()
 	path := put(t, root, "book.xlsx", "local workbook identity")
 	service := newCompanion(t, ctx, root)
-	pane, ready := service.hello(t, ctx, map[string]any{"protocol": 1, "app": "excel", "document": path, "pair_code": service.pair})
+	pane, ready := service.hello(t, ctx, map[string]any{"protocol": 1, "app": "excel", "document": path, "office_commands": true, "pair_code": service.pair})
 	if ready.Type != "ready" {
 		t.Fatalf("Excel pane registration = %s, %s", ready.Type, ready.Message)
 	}

@@ -17,7 +17,6 @@ import (
 
 	"officeroutines/internal/appconfig"
 	"officeroutines/internal/data"
-	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/officecmd"
 )
 
@@ -117,9 +116,6 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	if office, ok := args.(officeRequest); ok {
 		writing = office.Save || !officecmd.ReadOnly(office.Commands)
 	}
-	if batch, ok := args.(documentbatch.Request); ok {
-		writing = batch.Writes()
-	}
 	c.once.Do(func() { c.err = c.configure() })
 	if c.err != nil {
 		return frame{}, c.err
@@ -157,7 +153,7 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 			switch op {
 			case "pairing-code", "forget-excel":
 				valid = message.PairingCode != ""
-			case "document-batch", "document-batch-run", "office-run":
+			case "office-run":
 				valid = message.BatchReceipt != nil
 			case "live-documents":
 				valid = message.LiveDocuments != nil

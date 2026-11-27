@@ -228,8 +228,8 @@ that names are unique.
 ## Read and edit document contents
 
 Agents can read and change Excel, Word, and PowerPoint files with
-OfficeCLI's commands. Each call names one file. Changes go into that
-file. To work on a copy, copy the file and name the copy.
+OfficeCLI's commands. Each call names one file by its full path. Changes
+go into that file. To work on a copy, copy the file and name the copy.
 
 Office opens one file of a given name at a time, so a file is either
 open in Office or closed:
@@ -242,20 +242,52 @@ open in Office or closed:
   Changes are refused until you open the pane, because a change to the
   saved file would be lost when Office saves.
 
+A document open with its pane can also be named by the alias its pane
+registered, including a document that was never saved.
+`officeroutines_help` with no arguments lists the open documents and
+what each pane supports. Live commands need the companion connection
+file in `--excel`. [Use a connected Office document](#use-a-connected-office-document)
+
 Each change takes `save`. The default, `true`, saves the change in the
 file. `save: false` keeps the change on screen only, so someone can
 review it before `officeroutines_save` makes it durable. For a closed
 file, OfficeRoutines opens it in Office and waits up to a minute for its
 pane to connect, then makes the change there. If the pane does not open
-with the document, open it in Office within that minute. Live commands
-need the companion connection file in `--excel`. [Use a connected Office document](#use-a-connected-office-document)
+with the document, open it in Office within that minute.
 
-Commands in an open document run as one transaction. If one fails,
-OfficeRoutines undoes the ones before it. If an undo step fails too, the
-result says to check the document. Open documents support cells, ranges,
-rows, and sheets in Excel, paragraphs in Word, and slides and text shapes
-in PowerPoint. For other elements, close the file and change the saved
-copy.
+### Saved files
+
+OfficeCLI never opens the saved file itself. Reads use a private copy.
+For a change, OfficeRoutines locks the file and runs the commands on a
+working copy beside it. It reopens the copy and compares its outline,
+and for a batch with no structural commands each element it set, with
+what the commands reported. Then it checks that the file has not
+changed and replaces it with the copy. A failure at any point leaves
+the file as it was.
+
+### Open documents
+
+Commands in an open document run as one transaction. Each change is
+read back before it counts. If a command fails, OfficeRoutines undoes
+the earlier ones, newest first. An undo restores only what still holds
+the transaction's change: if someone edited the same place in the
+meantime, that edit stays and the outcome is `unconfirmed`, so check
+the document.
+
+| App | Paths | Selectors | Properties |
+| --- | --- | --- | --- |
+| Excel | `/`, `/Sheet1`, `/Sheet1/A1:C4`, `/Sheet1/row[3]` | `sheet`, `table`, `table[name=Sales]` | `value`, `formula`, `numberformat`, `bold`, `italic`, `font.color`, `fill` |
+| Word | `/body`, `/body/p[1]`, `/fields/Customer%20Name` | `paragraph`, `field`, `field[name=Customer Name]` | `text`, `style` |
+| PowerPoint | `/`, `/slide[1]`, `/slide[1]/shape[1]`, `/fields/Title` | `slide`, `shape`, `shape[name=Title]` | `text`, `left`, `top`, `width`, `height`, `fill` |
+
+`/fields/<name>` names a Word plain-text content control by its tag, or
+a uniquely named PowerPoint shape. Views are `text` and `outline`. Word
+changes need Track Changes off. A workbook open read-only in Excel
+refuses changes. Excel with ExcelApi 1.16 keeps text that looks like a
+number as text. For other elements, close the file and change the
+saved file.
+
+### Tools
 
 | Tool | Use |
 | --- | --- |
@@ -268,8 +300,9 @@ copy.
 | `officeroutines_move` | Move an element to another position or parent. |
 | `officeroutines_batch` | Apply several of these commands in one pass. If one fails, none are applied. |
 | `officeroutines_create` | Create a new, empty `.xlsx`, `.docx`, or `.pptx` file. |
-| `officeroutines_help` | List the commands, a format's element types, or one element's paths and properties. |
+| `officeroutines_help` | List the commands and the open documents, a format's element types, or one element's paths, operations, and properties. |
 | `officeroutines_save` | Save a file open in Office, making changes on screen durable. |
+| `officeroutines_read_batch_run` | Look up how a change ended by its `run_id`. |
 
 Each property has a `name` and one value field. Use `value` for text,
 including text that looks like a number, and `number` or `boolean` for
@@ -285,6 +318,19 @@ other values.
   ]
 }
 ```
+
+### Recover an outcome
+
+Each change returns its `run_id` and a `status`: `verified`,
+`rolled_back` (nothing was changed, and `failed_step` names the
+command), `failed` (refused before any change), or `unconfirmed`
+(check the document). Pass your own `run_id` to name a change before it
+runs. Repeating a call with the same `run_id` returns the recorded
+outcome instead of applying the change again. A different change needs
+a different ID. After a lost reply, read the outcome with
+`officeroutines_read_batch_run`. The companion keeps its own record of
+changes to open documents, which that tool reads when the MCP server's
+record is missing or unconfirmed.
 
 Pictures, media, and table data load only from saved files, never from
 URLs. With `--allow-folder`, the file a command names and every file a
@@ -303,100 +349,6 @@ the folders it may change, for example
 3. In the recipe tool call, pass the connected file's path or alias as
    `workbook` for Excel or `document` for Word and PowerPoint. Save the
    verified edits in Office.
-
-## Read and edit a document from MCP
-
-Use the same MCP connection for saved files and open Office documents.
-For a saved file, use its full path on the OfficeRoutines computer and
-the default `saved` backend. For an open document, set `backend` to
-`live` and use its connected path or alias as `file`. Live reads reflect
-unsaved edits. Save verified live edits in Office.
-
-| Tool | Use |
-| --- | --- |
-| `officeroutines_help` | With `backend: "live"`, list connected documents and their available modes, selectors, and write properties. Optionally pass `file`, `format`, or `element` to narrow the list. For saved files, pass `format` and optionally `element` to look up OfficeCLI paths and properties. |
-| `officeroutines_view` | Inspect the document outline with `mode: "outline"`. |
-| `officeroutines_query` | Find elements and usable paths by `selector`. |
-| `officeroutines_get` | Read an element by `path`. Omit the path for the live outline. |
-| `officeroutines_set` | Change one element with typed `props` and return a batch receipt. |
-| `officeroutines_batch` | Execute ordered commands against one document. |
-| `officeroutines_read_batch_run` | Recover the outcome by `run_id` and the original backend. |
-
-Successful single reads return the payload in `result`. A batch returns
-payloads in command order in `results`.
-
-### Live selectors and properties
-
-| App | Overview and query | Get and set |
-| --- | --- | --- |
-| Excel | View `outline` or query `sheet` and `table` for worksheet names and table ranges. | Use a path such as `/Sheet1/B2:C4`. ExcelApi 1.16 is required for cell and range access. |
-| Word | View `outline` or `text`, or query `field` for uniquely tagged plain-text controls in the body. | Use a discovered path such as `/fields/Customer%20Name`. Set a single-line string through the `text` property. Editing requires a standalone, unbound control and Track Changes off. |
-| PowerPoint | View `outline` or `text`, or query `shape` for uniquely named shapes with single-line text. | Use a discovered path such as `/fields/Quarter%20Title`. Set a single-line string through the `text` property. |
-
-Live queries accept a type alone or a case-sensitive name selector such
-as `table[name=Sales]`. Use the paths returned by the pane. Structural
-commands such as `add` and `remove` use the saved backend.
-
-To change a named Word field with `officeroutines_set`, pass the following
-arguments after connecting the document under the alias `sales-letter`.
-
-```json
-{
-  "backend": "live",
-  "file": "sales-letter",
-  "path": "/fields/Customer%20Name",
-  "props": [{"name": "text", "value": "North"}],
-  "run_id": "sales-letter-update-1"
-}
-```
-
-## Apply a document batch
-
-Send one batch to `officeroutines_batch`. The default `saved` backend
-uses the full path of a closed XLSX, DOCX, or PPTX file. A batch can
-read with `get`, `query`, and `view` or edit with `set`, `add`,
-`remove`, `move`, and `swap`. The edit commands accept document-local
-properties and element paths. Source-file imports belong in a separate
-job.
-
-For a saved write, OfficeRoutines locks the file and applies the commands
-to a working copy. It checks each command outcome, reopens the copy,
-and compares the saved outline. For batches of property edits without
-structural changes, it also compares the edited elements. Then it checks
-that the original is still current and replaces it. A failure before
-replacement discards the working copy.
-
-Send the same live commands individually or as a batch. In Excel, live
-`get` reads a cell or range. Live `set` accepts one `value` property
-and fills the specified cell or range. Use
-`value` for text, `number` for a number, or `boolean` for a boolean.
-An empty text value clears the cell. Formula cells are read targets.
-
-```json
-{
-  "backend": "live",
-  "file": "sales-report",
-  "run_id": "sales-review-2026-11",
-  "commands": [
-    {"command": "set", "path": "/Sheet1/B2", "props": [{"name": "value", "number": 1500}]},
-    {"command": "get", "path": "/Sheet1/B2:C4"}
-  ]
-}
-```
-
-The companion captures the original cell values or named text, applies
-the edits, and verifies the readback. If a step fails after writing,
-the pane attempts to restore the original values wherever it can
-identify the batch's changes. A conflicting user edit or a lost
-connection can leave the outcome `unconfirmed`. Live verification and
-rollback cover the supported values and text.
-
-The result reports `verified`, `rolled_back`, `failed` before any
-changes, or `unconfirmed`. It includes the failed command number when
-known. Read the outcome with `officeroutines_read_batch_run` after a
-lost reply. Supply `run_id` before a write so you can look it up even if
-the first reply is lost. Repeating the same request and run ID returns
-the recorded status. A different batch must use a different ID.
 
 ## Repeat a data job from one connection
 

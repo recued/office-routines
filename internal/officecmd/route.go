@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,6 +44,20 @@ type Live interface {
 	// saves it when save is true. With no commands it only saves. A non-empty
 	// runID has the companion record the outcome under it.
 	Office(ctx context.Context, document string, commands []Command, save bool, runID string) (Result, error)
+}
+
+// aliasName is the companion's rule for the alias a pane registers.
+var aliasName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
+
+// byAlias reports whether file names a connected document by its alias
+// rather than a saved file by its path. A document never saved has no path.
+func byAlias(file string) bool {
+	return !filepath.IsAbs(file) && aliasName.MatchString(file)
+}
+
+func noAlias(name string) error {
+	return fmt.Errorf("no document open in Office is connected as %q. Name a saved file by its full path, "+
+		"or open the document's OfficeRoutines pane with that alias", name)
 }
 
 // Opener opens a saved file in its Office app.
@@ -78,12 +93,19 @@ func Dispatch(ctx context.Context, channels Channels, request Request) (Result, 
 	if len(request.Commands) == 0 {
 		return Result{}, fmt.Errorf("send between 1 and %d commands", MaxCommands)
 	}
+	readOnly := ReadOnly(request.Commands)
+	save := request.Save == nil || *request.Save
+	if byAlias(request.File) {
+		document, ok := connected(ctx, channels, request.File)
+		if !ok {
+			return Result{}, noAlias(request.File)
+		}
+		return live(channels.Live.Office(ctx, document.Path, request.Commands, save && !readOnly, request.RunID))
+	}
 	path, err := savedFile(ctx, request.File)
 	if err != nil {
 		return Result{}, err
 	}
-	readOnly := ReadOnly(request.Commands)
-	save := request.Save == nil || *request.Save
 	if document, ok := connected(ctx, channels, path); ok {
 		return live(channels.Live.Office(ctx, document.Path, request.Commands, save && !readOnly, request.RunID))
 	}
@@ -116,6 +138,13 @@ func live(result Result, err error) (Result, error) {
 // SaveDocument saves a document open in Office with its pane connected. A
 // closed file has no unsaved changes.
 func SaveDocument(ctx context.Context, channels Channels, file string) (Result, error) {
+	if byAlias(file) {
+		document, ok := connected(ctx, channels, file)
+		if !ok {
+			return Result{}, noAlias(file)
+		}
+		return live(channels.Live.Office(ctx, document.Path, nil, true, ""))
+	}
 	path, err := savedFile(ctx, file)
 	if err != nil {
 		return Result{}, err

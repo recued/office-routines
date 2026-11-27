@@ -152,6 +152,9 @@ func (h *hub) office(ctx context.Context, request officeRequest) (frame, error) 
 	if err != nil {
 		return frame{}, err
 	}
+	if !p.officeCommands {
+		return frame{}, fmt.Errorf("the OfficeRoutines pane open with %s is an older version. Close the pane and open it again, then try again", filepath.Base(document))
+	}
 	if ext := strings.ToLower(filepath.Ext(document)); ext != "" && ext != p.app.Extension() {
 		return frame{}, fmt.Errorf("%s is connected as a %s document", filepath.Base(document), p.app)
 	}
@@ -251,7 +254,8 @@ func (c *Client) Connected(ctx context.Context, path string) (officecmd.OpenDocu
 		return officecmd.OpenDocument{}, false, err
 	}
 	for _, document := range documents {
-		if sameFile(document.File, path) {
+		// A document is named by its path, or by the alias its pane registered.
+		if filepath.IsAbs(path) && sameFile(document.File, path) || !filepath.IsAbs(path) && (document.Alias == path || document.File == path) {
 			return officecmd.OpenDocument{Path: document.File, App: string(document.App)}, true, nil
 		}
 	}

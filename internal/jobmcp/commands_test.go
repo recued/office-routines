@@ -124,8 +124,8 @@ func TestDocumentCommandsEditEachOfficeFormatInPlace(t *testing.T) {
 		t.Fatalf("swapped slide 1 = %s", text)
 	}
 	help := mustCall(t, ctx, session, helpTool, map[string]any{"format": "xlsx", "element": "cell"})
-	if text, _ := help["text"].(string); !strings.Contains(text, "value") {
-		t.Fatalf("help = %.200s", text)
+	if reference := mustJSON(t, help["reference"]); !strings.Contains(reference, "/Sheet1/A1") || !strings.Contains(reference, `"set":true`) {
+		t.Fatalf("help = %.300s", reference)
 	}
 }
 

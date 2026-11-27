@@ -1,4 +1,4 @@
-import { matchesDocumentSelector, UnverifiedWrite, type BatchOutcome, type DocumentBatchCommand } from './excel.js';
+import { UnverifiedWrite } from './excel.js';
 
 export type DocumentApp = 'word' | 'powerpoint';
 export type OfficeApp = 'excel' | DocumentApp;
@@ -8,22 +8,13 @@ export interface TextPreview { target: string; before: string; after: string }
 export interface LiveTextRequest { app: DocumentApp; edits: TextEdit[]; preview?: boolean }
 export interface TextSnapshot { name: string; id: string; value: string }
 
-interface TextTarget {
+export interface TextTarget {
     name: string;
     id: string;
     value(): string;
     set(value: string): void;
     load(): void;
     checkSource?(writable?: boolean): () => void;
-}
-
-interface TextBatchChange {
-    name: string;
-    id: string;
-    original: string;
-    current: string;
-    pending?: string;
-    touched: boolean;
 }
 
 const encoder = new TextEncoder();
@@ -87,7 +78,8 @@ export function nameWordSelection(input: string, guard: () => Promise<void>): Pr
     });
 }
 
-async function wordTargets(context: Word.RequestContext, transactional: boolean): Promise<TextTarget[]> {
+/** Unique, editable, unbound plain-text content controls, named by their tags. */
+export async function wordTargets(context: Word.RequestContext, transactional: boolean): Promise<TextTarget[]> {
     const controls = context.document.body.getContentControls();
     controls.load(['items/id', 'items/tag', 'items/type', 'items/text',
         'items/placeholderText', 'items/cannotEdit', 'items/removeWhenEdited']);
@@ -133,7 +125,8 @@ async function wordTargets(context: Word.RequestContext, transactional: boolean)
     }));
 }
 
-async function slideTargets(context: PowerPoint.RequestContext): Promise<TextTarget[]> {
+/** Uniquely named slide shapes with text. */
+export async function slideTargets(context: PowerPoint.RequestContext): Promise<TextTarget[]> {
     const slides = context.presentation.slides.load('items/id');
     await context.sync();
     const collections = slides.items.map((slide) => ({
@@ -179,143 +172,6 @@ function withTargets<T>(app: DocumentApp, use: (targets: TextTarget[], sync: () 
 
 export function readTextTargets(app: DocumentApp): Promise<TextSnapshot[]> {
     return withTargets(app, async (targets) => targets.map(({ name, id, value }) => ({ name, id, value: value() })));
-}
-
-function targetName(command: DocumentBatchCommand): string | undefined {
-    if (command.command !== 'set' && (command.command !== 'get' || !command.path || command.path === '/')) return;
-    if (!command.path?.startsWith('/fields/')) throw new Error('Choose a named text path under /fields/.');
-    return decodeURIComponent(command.path.slice('/fields/'.length));
-}
-
-function textOverview(app: DocumentApp, command: DocumentBatchCommand, targets: TextTarget[]) {
-    const type = app === 'word' ? 'field' : 'shape';
-    const entries = targets.map((target) => ({
-        type, name: target.name, path: `/fields/${encodeURIComponent(target.name)}`,
-        ...(command.command === 'view' && command.mode === 'text' ? { text: target.value() } : {}),
-    }));
-    if (command.command === 'query') {
-        return { matches: entries.filter((entry) => matchesDocumentSelector(command.selector, entry)) };
-    }
-    return { app, targets: entries };
-}
-
-async function loadText(target: TextTarget, sync: () => Promise<unknown>, guard: () => Promise<void>, writable: boolean) {
-    target.load();
-    const check = target.checkSource?.(writable);
-    await sync();
-    check?.();
-    await guard();
-    return target.value();
-}
-
-async function finishTextChanges(app: DocumentApp, changes: TextBatchChange[], guard: () => Promise<void>, restore: boolean) {
-    return withTargets(app, async (targets, sync) => {
-        const byName = new Map(targets.map((target) => [target.name, target]));
-        let complete = true;
-        for (const change of changes) {
-            const target = byName.get(change.name);
-            if (!target || target.id !== change.id) {
-                complete = false;
-                continue;
-            }
-            try {
-                const current = await loadText(target, sync, guard, true);
-                const want = restore ? change.original : change.current;
-                if (current === want) continue;
-                if (!restore || current !== change.current && current !== change.pending) {
-                    complete = false;
-                    continue;
-                }
-                target.set(want);
-                if (await loadText(target, sync, guard, true) !== want) complete = false;
-            } catch (error) {
-                if (!restore) throw error;
-                complete = false;
-            }
-        }
-        return complete;
-    }, true);
-}
-
-export async function documentTextBatch(app: DocumentApp, commands: DocumentBatchCommand[], guard: () => Promise<void>, maxBytes: number): Promise<BatchOutcome> {
-    const changes = new Map<string, TextBatchChange>();
-    let step = 0;
-    try {
-        const results = await withTargets(app, async (targets, sync) => {
-            const names = new Map(targets.map((target) => [target.name, target]));
-            const plan = [];
-            const checks = [];
-            for (const [index, command] of commands.entries()) {
-                step = index + 1;
-                const name = targetName(command);
-                const target = name === undefined ? undefined : names.get(name);
-                if (name !== undefined && !target) throw new Error(`Named text "${name}" is missing or ambiguous.`);
-                if (target && command.command === 'set' && !changes.has(target.name)) {
-                    const value = target.value();
-                    changes.set(target.name, { name: target.name, id: target.id, original: value, current: value, touched: false });
-                    const check = target.checkSource?.();
-                    if (check) checks.push({ step, target, check });
-                }
-                plan.push({ command, target });
-            }
-            if (checks.length) {
-                await sync();
-                for (const entry of checks) {
-                    step = entry.step;
-                    entry.check();
-                    const change = changes.get(entry.target.name)!;
-                    change.original = change.current = entry.target.value();
-                }
-            }
-            await guard();
-            const results: unknown[] = [];
-            for (const [index, { command, target }] of plan.entries()) {
-                step = index + 1;
-                if (!target) {
-                    results.push(textOverview(app, command, targets));
-                } else if (command.command === 'get') {
-                    const text = await loadText(target, sync, guard, changes.has(target.name));
-                    results.push({ path: command.path, name: target.name, text });
-                } else if (command.command === 'set') {
-                    const change = changes.get(target.name)!;
-                    const before = await loadText(target, sync, guard, true);
-                    if (before !== change.current) throw new Error(`"${target.name}" changed outside the batch.`);
-                    const text = command.props[0].value!;
-                    if (text !== before) {
-                        change.pending = text;
-                        change.touched = true;
-                        target.set(text);
-                        if (await loadText(target, sync, guard, true) !== text) {
-                            throw new Error(`The updated text of "${target.name}" did not verify.`);
-                        }
-                        change.current = text;
-                        delete change.pending;
-                    }
-                    results.push({ path: command.path, name: target.name, text });
-                }
-                if (encoder.encode(JSON.stringify(results)).length > maxBytes) {
-                    throw new Error('The batch result exceeds the response size limit.');
-                }
-            }
-            return results;
-        }, true);
-        if (changes.size && !await finishTextChanges(app, [...changes.values()], guard, false)) {
-            throw new Error('A named text target changed before the batch could be verified.');
-        }
-        return { status: 'verified', results };
-    } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const touched = [...changes.values()].filter((change) => change.touched);
-        if (!touched.length) return { status: 'failed', failed_step: step || undefined, message };
-        try {
-            if (await finishTextChanges(app, touched, guard, true)) {
-                return { status: 'rolled_back', failed_step: step || undefined, message };
-            }
-        } catch {
-            // A lost document or failed Office request prevents verified rollback.
-        }
-        return { status: 'unconfirmed', failed_step: step || undefined, message: `${message} Some text could not be safely restored.` };
-    }
 }
 
 export function applyLiveText(app: DocumentApp, request: LiveTextRequest, guard: () => Promise<void>, maxResultBytes: number) {

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"officeroutines/internal/documentbatch"
 	"officeroutines/internal/ooxml"
 )
 
@@ -16,17 +15,19 @@ type liveDocumentsRequest struct {
 	File string `json:"file,omitempty"`
 }
 
+// LiveDocument is a document whose OfficeRoutines pane is connected, with what
+// its pane can do there: the commands, example paths, selectors, view modes,
+// and the properties a set or add can write.
 type LiveDocument struct {
 	File       string    `json:"file"`
 	Alias      string    `json:"alias,omitempty"`
 	App        ooxml.App `json:"app"`
 	Format     string    `json:"format"`
 	Commands   []string  `json:"commands"`
-	ViewModes  []string  `json:"view_modes,omitempty"`
+	Paths      []string  `json:"paths,omitempty"`
 	Selectors  []string  `json:"selectors,omitempty"`
-	GetPath    string    `json:"get_path,omitempty"`
-	Property   string    `json:"set_property,omitempty"`
-	ValueTypes []string  `json:"value_types,omitempty"`
+	ViewModes  []string  `json:"view_modes,omitempty"`
+	Properties []string  `json:"properties,omitempty"`
 	Note       string    `json:"note,omitempty"`
 }
 
@@ -47,24 +48,6 @@ func (p *peer) connected() bool {
 	}
 }
 
-func (p *peer) validateDocumentBatch(request documentbatch.Request) error {
-	if err := request.ValidateLive(p.app); err != nil {
-		return err
-	}
-	if !p.documentTools && p.app != ooxml.Excel {
-		return fmt.Errorf("update this OfficeRoutines pane to use live document tools")
-	}
-	for _, cmd := range request.Commands {
-		if cmd.IsOverview() && !p.documentTools {
-			return fmt.Errorf("update this OfficeRoutines pane to use live document discovery")
-		}
-		if !cmd.IsOverview() && p.app == ooxml.Excel && p.documentTools && !p.cellValues {
-			return fmt.Errorf("live cell reads and writes require ExcelApi 1.16")
-		}
-	}
-	return nil
-}
-
 // describe is called with the hub lock held so aliases have a consistent value.
 func (p *peer) describe() LiveDocument {
 	file := p.file
@@ -73,35 +56,32 @@ func (p *peer) describe() LiveDocument {
 	}
 	doc := LiveDocument{File: file, Alias: p.alias, App: p.app,
 		Format: strings.TrimPrefix(p.app.Extension(), "."), Commands: []string{}}
-	if p.documentTools {
-		doc.Commands = append(doc.Commands, "get", "view", "query", "batch")
-		doc.ViewModes = []string{"outline"}
-		doc.Selectors = documentbatch.LiveSelectors(p.app)
+	if !p.officeCommands {
+		doc.Note = "Close this document's OfficeRoutines pane and open it again to run document commands in it."
+		return doc
 	}
+	doc.ViewModes = []string{"text", "outline"}
 	switch p.app {
 	case ooxml.Excel:
-		if !p.documentTools {
-			doc.Commands = []string{"get", "set", "batch"}
+		doc.Commands = []string{"get", "query", "view", "set", "add", "remove", "move", "swap"}
+		doc.Paths = []string{"/", "/Sheet1", "/Sheet1/A1:C4", "/Sheet1/row[3]"}
+		doc.Selectors = []string{"sheet", "table", "table[name=Sales]"}
+		doc.Properties = []string{"value", "formula", "numberformat", "bold", "italic", "font.color", "fill", "name"}
+		if !p.cellValues {
+			doc.Note = "This Excel version may store text that looks like a number as a number; Excel with ExcelApi 1.16 keeps it as text."
 		}
-		if p.cellValues || !p.documentTools {
-			if p.documentTools {
-				doc.Commands = append(doc.Commands, "set")
-			}
-			doc.GetPath = "/Sheet1/A1:B4"
-			doc.Property, doc.ValueTypes = "value", []string{"value", "number", "boolean"}
-		}
-		if !p.documentTools || !p.cellValues {
-			doc.Note = "Range reads and writes require ExcelApi 1.16."
-		}
-	case ooxml.WordApp, ooxml.SlidesApp:
-		if !p.documentTools {
-			doc.Note = "Update the OfficeRoutines pane to use live document tools."
-			break
-		}
-		doc.Commands = append(doc.Commands, "set")
-		doc.GetPath = "/fields/Customer%20Name"
-		doc.Property, doc.ValueTypes = "text", []string{"value"}
-		doc.ViewModes = append(doc.ViewModes, "text")
+	case ooxml.WordApp:
+		doc.Commands = []string{"get", "query", "view", "set", "add", "remove"}
+		doc.Paths = []string{"/body", "/body/p[1]", "/fields/Customer%20Name"}
+		doc.Selectors = []string{"paragraph", "field", "field[name=Customer Name]"}
+		doc.Properties = []string{"text", "style"}
+		doc.Note = "Changes need Track Changes off. /fields/<name> names a plain-text content control by its tag."
+	case ooxml.SlidesApp:
+		doc.Commands = []string{"get", "query", "view", "set", "add", "remove"}
+		doc.Paths = []string{"/", "/slide[1]", "/slide[1]/shape[1]", "/fields/Title"}
+		doc.Selectors = []string{"slide", "shape", "shape[name=Title]"}
+		doc.Properties = []string{"text", "left", "top", "width", "height", "fill"}
+		doc.Note = "/fields/<name> names a uniquely named shape with text."
 	}
 	return doc
 }

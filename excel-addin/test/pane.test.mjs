@@ -85,7 +85,7 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     first.get('#pair-code').value = 'initial-code';
     await first.get('#connection').submit({ preventDefault() {} });
     const paired = sockets.at(-1);
-    const documentTools = { document_tools: true, cell_values: true };
+    const documentTools = { office_commands: true, cell_values: true };
     assert.deepEqual(paired.hello(), { protocol: 1, document: catalog, workbook: '', pair_code: 'initial-code', ...documentTools });
     paired.receive({ type: 'ready', binding: 'first', workbook: '/tmp/catalog.xlsx', enrollment: 'saved-credential' });
     assert.equal(first.get('#pair-code').value, '');

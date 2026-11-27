@@ -1,8 +1,8 @@
-import { WorkbookAdapter, UnverifiedWrite, type Batch, type DocumentBatchCommand, type Patch } from './excel.js';
+import { WorkbookAdapter, UnverifiedWrite, type Batch, type Patch } from './excel.js';
 import { RecipePane, type Request, type Reply } from './recipes.js';
 import { WorkbookJobsPane, type WorkbookRequest } from './workbook-jobs.js';
 import { DocumentPane, type DocumentRecipeRequest } from './document-pane.js';
-import { applyLiveText, documentTextBatch, type LiveTextRequest, type OfficeApp } from './document-text.js';
+import { applyLiveText, type LiveTextRequest, type OfficeApp } from './document-text.js';
 import { applyOfficeCommands, commitOfficeCommands, saveOfficeDocument, undoOfficeCommands, type OfficeCommand } from './office-commands.js';
 
 type Connection = { code: string } | { enrollment: string };
@@ -13,8 +13,7 @@ type Command = { id: string } & ({ type: 'snapshot'; tables: string[] } | { type
     { type: 'office'; office: { commands: OfficeCommand[] } } |
     { type: 'office-undo'; office: { undo: { kind: string }[] } } |
     { type: 'office-commit'; office: { commit: { kind: string }[] } } |
-    { type: 'office-save' } |
-    { type: 'document-batch'; document_batch: { commands: DocumentBatchCommand[] }; revision?: number });
+    { type: 'office-save' });
 
 const form = document.querySelector<HTMLFormElement>('#connection')!;
 const code = document.querySelector<HTMLInputElement>('#pair-code')!;
@@ -335,7 +334,7 @@ async function open(settings: Connection) {
         const app = officeApp === 'excel' ? {} : { app: officeApp };
         const cellValues = officeApp === 'excel' && Office.context.requirements.isSetSupported('ExcelApi', '1.16');
         socket.send(JSON.stringify({
-            protocol: 1, document: documentURL, workbook: shortcut, document_tools: true, cell_values: cellValues, ...app, ...credential,
+            protocol: 1, document: documentURL, workbook: shortcut, office_commands: true, cell_values: cellValues, ...app, ...credential,
         }));
     };
     socket.onmessage = (event) => {
@@ -474,7 +473,7 @@ async function execute(current: Link, command: Command) {
             const reading = command.office.commands.every((item) => ['get', 'query', 'view'].includes(item.command));
             if (!reading && workbookJobs?.busy) throw new Error('Finish the workbook job before changing the document.');
             if (!reading && (recipePane.recording || documentPane?.recording)) throw new Error('Finish or cancel the current recording before writing.');
-            const office = await applyOfficeCommands(officeApp, command.office.commands, checkWorkbook);
+            const office = await applyOfficeCommands(officeApp, command.office.commands, checkWorkbook, frameLimit / 2);
             await send(socket, JSON.stringify({ type: 'done', id, office }));
         } else if (command.type === 'office-undo') {
             await undoOfficeCommands(officeApp, command.office.undo);
@@ -489,16 +488,6 @@ async function execute(current: Link, command: Command) {
             if (!command.text.preview && documentPane?.recording) throw new Error('Finish or cancel the current recording before writing.');
             const text = await applyLiveText(officeApp, command.text, checkWorkbook, frameLimit - 1024);
             await send(socket, JSON.stringify({ type: 'done', id, text }));
-        } else if (command.type === 'document-batch') {
-            const commands = command.document_batch.commands;
-            const busy = officeApp === 'excel' ? workbookJobs?.busy || recipePane.recording : documentPane?.recording;
-            if (commands.some((entry) => entry.command === 'set') && busy) {
-                throw new Error('Finish the current job or recording before writing.');
-            }
-            const outcome = officeApp === 'excel' ?
-                await adapter.documentBatch(commands, base + (command.revision ?? 0), checkWorkbook, frameLimit / 2) :
-                await documentTextBatch(officeApp, commands, checkWorkbook, frameLimit / 2);
-            await send(socket, JSON.stringify({ type: 'done', id, document_outcome: outcome }));
         } else {
             throw new Error('Unsupported companion command.');
         }
