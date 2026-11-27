@@ -226,10 +226,10 @@ writes the commit, source digest, artifact checksum, and notarization
 receipts. [Apple's notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ```sh
-git checkout --detach v0.1.0-rc.18
+git checkout --detach v0.1.0-rc.19
 OFRT_CODESIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 OFRT_NOTARY_PROFILE='your-keychain-profile' \
-/bin/bash macos/build.sh 0.1.0-rc.18
+/bin/bash macos/build.sh 0.1.0-rc.19
 ```
 
 The optional second argument chooses a new output directory. The package can

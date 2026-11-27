@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-rc.18
+## 0.1.0-rc.19
 
 - Record workbook and named-text edits in the Office preview add-in, then
   replay recipes from the pane, CLI, or an MCP client.

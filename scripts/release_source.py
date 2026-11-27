@@ -57,6 +57,11 @@ def write_notices(source, destination, platform, architecture):
             path for path in sorted(directory.iterdir())
             if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "PATENTS"))
         ]
+        if name == "Go standard library" and directory.name == "libexec" and not (directory / "LICENSE").exists():
+            # Homebrew installs LICENSE beside libexec and keeps PATENTS in GOROOT.
+            license_path = directory.parent / "LICENSE"
+            if license_path.is_file():
+                notices.insert(0, license_path)
         if not any(path.name.upper().startswith(("LICENSE", "COPYING")) for path in notices):
             raise SystemExit(f"No license text found for {name} {version}.")
         for notice in notices:

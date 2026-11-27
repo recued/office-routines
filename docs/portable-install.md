@@ -115,8 +115,8 @@ Run the build from the matching release tag with Go, Node.js, npm,
 and Python 3.
 
 ```sh
-git checkout --detach v0.1.0-rc.18
-python3 scripts/build-portable.py 0.1.0-rc.18
+git checkout --detach v0.1.0-rc.19
+python3 scripts/build-portable.py 0.1.0-rc.19
 ```
 
 It builds Windows and Linux archives for amd64 and arm64 and writes the
