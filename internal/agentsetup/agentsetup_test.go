@@ -990,6 +990,14 @@ func TestDSHGetsABundleThatStartsOfficeRoutines(t *testing.T) {
 	}
 }
 
+// The npm plugin in integrations/dsh shows the same icon as the bundle ofrt
+// writes.
+func TestTheDSHPluginsShareAnIcon(t *testing.T) {
+	if !bytes.Equal(read(t, filepath.Join("..", "..", "integrations", "dsh", "icon.svg")), dshIcon) {
+		t.Fatal("integrations/dsh/icon.svg differs from internal/agentsetup/dsh-icon.svg")
+	}
+}
+
 func TestListReportsEveryApp(t *testing.T) {
 	ctx := t.Context()
 	system := testSystem(t)

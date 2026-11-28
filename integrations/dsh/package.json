@@ -1,0 +1,36 @@
+{
+  "name": "@recued/dsh-officeroutines",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness (DSH) plugin that connects OfficeRoutines, so the agent can read and change Excel, Word, and PowerPoint documents.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "server.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE"],
+  "engines": {
+    "dsh": "^0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/server.test.mjs"
+  },
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "deepseek", "mcp", "officeroutines", "excel", "word", "powerpoint", "office"],
+  "homepage": "https://github.com/recued/office-routines/tree/main/integrations/dsh#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/recued/office-routines.git",
+    "directory": "integrations/dsh"
+  },
+  "bugs": "https://github.com/recued/office-routines/issues",
+  "license": "MIT",
+  "author": "Recued",
+  "publishConfig": {
+    "access": "public"
+  }
+}

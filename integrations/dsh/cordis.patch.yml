@@ -1,0 +1,7 @@
+# Adds the OfficeRoutines plugin, which registers ofrt with DSH's MCP server
+# manager. Override this row by id in a profile's cordis.patch.yml to set its
+# command or args.
+- insert:
+    - id: officeroutines-plugin
+      name: '@recued/dsh-officeroutines'
+      config: {}

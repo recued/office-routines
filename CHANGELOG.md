@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- DSH (DeepSeek Harness) users can add OfficeRoutines from npm:
+  `dsh plugin --profile web add @recued/dsh-officeroutines`. The plugin
+  finds `ofrt` on PATH or where its installers put it, and the Office
+  companion's connection file when the companion is set up.
+
 ## 0.1.0-rc.20
 
 - Read and change Excel, Word, and PowerPoint files with OfficeCLI's
