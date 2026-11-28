@@ -26,9 +26,11 @@ type diagnostic struct {
 	OfficeRoutines buildInfo `json:"officeroutines"`
 	OfficeCLI      string    `json:"officecli_path,omitempty"`
 	Backend        string    `json:"officecli_version,omitempty"`
+	Tested         string    `json:"officecli_tested,omitempty"`
 	Connection     string    `json:"connection_file,omitempty"`
 	Companion      string    `json:"companion,omitempty"`
 	Errors         []string  `json:"errors,omitempty"`
+	Warnings       []string  `json:"warnings,omitempty"`
 }
 
 func runLocalControl(action string, args []string) int {
@@ -94,6 +96,14 @@ func diagnose(ctx context.Context, connection string) diagnostic {
 		var output []byte
 		output, err = exec.CommandContext(ctx, path, "--version").Output()
 		result.Backend = strings.TrimSpace(string(output))
+		if err == nil {
+			// OfficeRoutines depends on how OfficeCLI behaves, so say when this
+			// release is not one it is tested with.
+			result.Tested = officecli.TestedRange()
+			if warning := officecli.VersionWarning(result.Backend); warning != "" {
+				result.Warnings = append(result.Warnings, warning)
+			}
+		}
 	}
 	if err != nil {
 		result.Errors = append(result.Errors, "OfficeCLI: "+err.Error())

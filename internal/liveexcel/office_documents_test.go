@@ -14,10 +14,15 @@ import (
 	"officeroutines/internal/filescope"
 	"officeroutines/internal/jobmcp"
 	"officeroutines/internal/liveexcel"
+	"officeroutines/internal/officecli"
 	"officeroutines/internal/recipes"
 )
 
 func TestOpenDocumentsAreListedAndNamedByAlias(t *testing.T) {
+	// help reads its command reference from OfficeCLI.
+	if _, err := officecli.Resolve(); err != nil {
+		t.Skipf("OfficeCLI unavailable: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	root := t.TempDir()

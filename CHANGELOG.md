@@ -13,6 +13,8 @@
 - `officeroutines_copy` copies a file to a new path, or makes a PDF of it.
   A document open with its pane is copied as it is on screen. A copy
   never replaces an existing file.
+- `ofrt job doctor` names the OfficeCLI releases OfficeRoutines is tested
+  with, now 1.0.143 to 1.0.163, and warns about one outside them.
 - A change named by `run_id` applies once, and
   `officeroutines_read_batch_run` reports how it ended.
 - A live batch that fails partway is undone. Values and text are read back

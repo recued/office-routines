@@ -51,7 +51,10 @@ ofrt job doctor --officecli-path
 ```
 
 `job version` reports the OfficeRoutines build. `job doctor` checks
-OfficeCLI and reports the path and version it found. Use
+OfficeCLI and reports the path and version it found, and the OfficeCLI
+releases OfficeRoutines is tested with, now 1.0.143 to 1.0.163. It
+warns about a release outside them: update an older one, and report
+anything a newer one does differently. Use
 `job doctor --officecli-path` when a script needs just that path.
 
 If you have multiple OfficeCLI installs, set `OFRT_OFFICECLI` to the full

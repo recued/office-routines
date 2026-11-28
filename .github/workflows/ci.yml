@@ -18,6 +18,43 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
+      # Tests that run real OfficeCLI commands skip themselves without it.
+      # Keep this at officecli.NewestTested (internal/officecli/version.go).
+      - name: Install OfficeCLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OFFICECLI_VERSION: 1.0.163
+        run: |
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64) asset=officecli-linux-x64 ;;
+            Linux-ARM64) asset=officecli-linux-arm64 ;;
+            macOS-ARM64) asset=officecli-mac-arm64 ;;
+            macOS-X64) asset=officecli-mac-x64 ;;
+            Windows-X64) asset=officecli-win-x64.exe ;;
+            Windows-ARM64) asset=officecli-win-arm64.exe ;;
+            *) echo "No OfficeCLI release for ${{ runner.os }}-${{ runner.arch }}"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/officecli"
+          mkdir -p "$dir"
+          gh release download "v$OFFICECLI_VERSION" -R iOfficeAI/OfficeCLI -p "$asset" -p SHA256SUMS -D "$dir"
+          expected=$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1 }' "$dir/SHA256SUMS")
+          actual=$(openssl dgst -sha256 -r "$dir/$asset" | cut -d' ' -f1)
+          if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+            echo "The OfficeCLI download does not match its published checksum."
+            exit 1
+          fi
+          program=officecli
+          [[ "$asset" == *.exe ]] && program=officecli.exe
+          mv "$dir/$asset" "$dir/$program"
+          chmod +x "$dir/$program"
+          echo "$dir" >> "$GITHUB_PATH"
+          echo "OFRT_OFFICECLI=$dir/$program" >> "$GITHUB_ENV"
+          # A resident OfficeCLI outlives the test that started it and can
+          # keep its temporary files open; nor should CI check for updates.
+          echo "OFFICECLI_NO_AUTO_RESIDENT=1" >> "$GITHUB_ENV"
+          echo "OFFICECLI_SKIP_UPDATE=1" >> "$GITHUB_ENV"
+          "$dir/$program" --version
       - name: Check Go formatting
         shell: bash
         run: |
