@@ -13,6 +13,9 @@
   companion's connection file when the companion is set up. Its
   `allowFolders` setting limits saved files to chosen folders and keeps the
   companion.
+- OpenClaw users can add the OfficeRoutines skill from ClawHub,
+  `openclaw skills install officeroutines`, which tells the agent how to use
+  the tools well. It installs nothing and runs no commands.
 
 ## 0.1.0-rc.20
 

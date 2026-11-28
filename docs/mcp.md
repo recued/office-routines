@@ -81,6 +81,10 @@ app's name to remove it.
   `dsh plugin --profile web add @recued/dsh-officeroutines`, which finds
   `ofrt` and the companion itself; use one or the other.
   [The plugin](../integrations/dsh/README.md)
+- OpenClaw users can also add the OfficeRoutines skill from ClawHub, which
+  tells the agent how to use these tools well:
+  `openclaw skills install officeroutines`. The skill installs nothing and
+  runs no commands. [The skill](../integrations/openclaw/officeroutines/SKILL.md)
 - Hermes Agent needs version 0.20.4 or later. An older one, such as the
   0.19.0 release on PyPI, keeps the entry as text it cannot start, so the
   install takes it out again and prints the entry to add to `config.yaml`
