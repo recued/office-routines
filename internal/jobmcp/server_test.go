@@ -49,6 +49,57 @@ func TestToolDiscovery(t *testing.T) {
 	}
 }
 
+// The TypeScript MCP SDK, which OpenClaw uses, refuses a server's whole tool
+// list when a property's schema is a bare true or false.
+func TestEveryPropertySchemaIsAnObject(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	library, err := recipes.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := connectTestClient(t, ctx, library, nil).ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var walk func(schema any, path string)
+	walk = func(schema any, path string) {
+		object, ok := schema.(map[string]any)
+		if !ok {
+			return
+		}
+		if properties, ok := object["properties"].(map[string]any); ok {
+			for name, property := range properties {
+				if _, ok := property.(map[string]any); !ok {
+					t.Errorf("%s.properties.%s = %v", path, name, property)
+				}
+				walk(property, path+".properties."+name)
+			}
+		}
+		walk(object["items"], path+".items")
+		walk(object["additionalProperties"], path+".additionalProperties")
+		for _, key := range []string{"anyOf", "oneOf", "allOf"} {
+			choices, _ := object[key].([]any)
+			for i, choice := range choices {
+				walk(choice, fmt.Sprintf("%s.%s[%d]", path, key, i))
+			}
+		}
+	}
+	for _, tool := range tools.Tools {
+		for kind, schema := range map[string]any{"input": tool.InputSchema, "output": tool.OutputSchema} {
+			data, err := json.Marshal(schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded any
+			if err := json.Unmarshal(data, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			walk(decoded, tool.Name+" "+kind)
+		}
+	}
+}
+
 func TestRecipeDiscoveryAndExport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

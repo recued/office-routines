@@ -135,10 +135,12 @@ type commandResult struct {
 	Message    string          `json:"message,omitempty"`
 }
 
+// A description keeps the any-typed fields' schemas objects: a bare true
+// schema makes the TypeScript MCP SDK refuse the whole tool list.
 type commandOutput struct {
 	Index   int    `json:"index"`
 	Success bool   `json:"success"`
-	Output  any    `json:"output,omitempty"`
+	Output  any    `json:"output,omitempty" jsonschema:"What the command returned, in OfficeCLI's JSON form"`
 	Error   string `json:"error,omitempty"`
 }
 
@@ -152,7 +154,7 @@ type createResult struct {
 // in Office with their pane connected.
 type helpResult struct {
 	Text      string                   `json:"text,omitempty"`
-	Reference any                      `json:"reference,omitempty"`
+	Reference any                      `json:"reference,omitempty" jsonschema:"OfficeCLI's JSON reference for the element"`
 	Documents []liveexcel.LiveDocument `json:"documents,omitempty"`
 	Note      string                   `json:"note,omitempty"`
 }

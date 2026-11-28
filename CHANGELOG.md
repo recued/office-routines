@@ -16,6 +16,9 @@
 - `ofrt job mcp install` adds OfficeRoutines to Claude Code, Claude
   Desktop, Codex, Cursor, VS Code, OpenCode, or LM Studio, with the
   companion's connection file when it runs. `list` and `uninstall` go with it.
+- MCP clients built on the TypeScript SDK, such as OpenClaw, now list the
+  tools. Before, they refused the whole list because two output fields had
+  a bare `true` schema.
 - `ofrt job doctor` names the OfficeCLI releases OfficeRoutines is tested
   with, now 1.0.143 to 1.0.163, and warns about one outside them.
 - A change named by `run_id` applies once, and
