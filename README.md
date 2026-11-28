@@ -1,5 +1,7 @@
 # OfficeRoutines
 
+[![recued/office-routines MCP server](https://glama.ai/mcp/servers/recued/office-routines/badges/score.svg)](https://glama.ai/mcp/servers/recued/office-routines)
+
 Give an AI agent Excel, Word, and PowerPoint. It can work step by step,
 reading and changing a document element by element, or run a recipe:
 recorded edits replayed on the next batch of files in one checked tool
