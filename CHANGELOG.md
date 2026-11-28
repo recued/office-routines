@@ -5,7 +5,9 @@
 - DSH (DeepSeek Harness) users can add OfficeRoutines from npm:
   `dsh plugin --profile web add @recued/dsh-officeroutines`. The plugin
   finds `ofrt` on PATH or where its installers put it, and the Office
-  companion's connection file when the companion is set up.
+  companion's connection file when the companion is set up. Its
+  `allowFolders` setting limits saved files to chosen folders and keeps the
+  companion.
 
 ## 0.1.0-rc.20
 

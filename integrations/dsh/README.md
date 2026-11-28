@@ -29,9 +29,20 @@ server manager, such as `web`.
 
 ## Configure
 
-To choose the command or its arguments, override the plugin's row in the
-profile's `cordis.patch.yml`. Without `--allow-folder`, the agent can open any
-file your account can.
+Without `allowFolders`, the agent can open any file your account can. To limit
+saved files to chosen folders, override the plugin's row in the profile's
+`cordis.patch.yml`, then restart DSH. Each folder must exist, and subfolders
+are included. The plugin still passes the Office companion's connection file.
+
+```yaml
+- id: officeroutines-plugin
+  config:
+    allowFolders: [~/OfficeJobs, ~/Reports]
+```
+
+`command` sets the path of `ofrt`. `args` replaces every argument, including
+the companion's connection file, so it cannot be combined with
+`allowFolders`.
 
 ```yaml
 - id: officeroutines-plugin
@@ -62,9 +73,14 @@ OfficeRoutines 配套程序后，插件还会传入它的连接文件，让智�
 中打开的文档。工具名称以 `mcp__officeroutines__` 开头。
 
 需要 DSH 0.2.2-rc.5 或更高的 0.2 版本，并使用带有 MCP 服务器管理器的配置（如
-`web`）。如需指定命令或参数，请按上面的示例在配置的 `cordis.patch.yml` 中覆盖
-`officeroutines-plugin` 这一行。除非参数包含 `--allow-folder`，否则智能体可以打开
-当前账户能访问的任何文件。
+`web`）。
+
+未设置 `allowFolders` 时，智能体可以打开当前账户能访问的任何文件。要只允许指定的
+文件夹，请按上面的示例在配置的 `cordis.patch.yml` 中覆盖 `officeroutines-plugin`
+这一行，例如 `allowFolders: [~/OfficeJobs, ~/Reports]`，然后重启 DSH。每个文件夹
+必须已存在，子文件夹也包括在内；插件仍会传入配套程序的连接文件。`command` 指定
+`ofrt` 的路径；`args` 会替换全部参数（包括连接文件），因此不能与 `allowFolders`
+同时使用。
 
 `ofrt job mcp install dsh` 无需 npm 也能连接 DSH。两者只选其一：它们都把服务器
 命名为 `officeroutines`。

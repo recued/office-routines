@@ -9,6 +9,7 @@ function files({ programs = [], other = [], folders = [] }) {
     isProgram: (file) => programs.includes(file),
     isFile: (file) => programs.includes(file) || other.includes(file),
     exists: (file) => programs.includes(file) || other.includes(file) || folders.includes(file),
+    isDirectory: (file) => folders.includes(file),
   }
 }
 
@@ -102,4 +103,42 @@ test('without ofrt, activation fails and says where to get it', () => {
 
 test('a relative PATH entry is not trusted', () => {
   assert.throws(() => findServer({ ...mac, env: { PATH: 'bin' }, files: files({ programs: ['bin/ofrt'] }) }), /not found/)
+})
+
+test('allowFolders limits saved files and keeps the companion', () => {
+  const server = findServer({
+    ...mac,
+    env: { PATH: '/opt/homebrew/bin' },
+    config: { allowFolders: ['~/OfficeJobs', '/Volumes/Share/Reports'] },
+    files: files({
+      programs: ['/opt/homebrew/bin/ofrt'],
+      other: [`${support}/OfficeRoutines/connection-8765.json`],
+      folders: ['/Users/owner/OfficeJobs', '/Volumes/Share/Reports'],
+    }),
+  })
+  assert.deepEqual(server.args, [
+    'job', 'mcp', '--excel', `${support}/OfficeRoutines/connection-8765.json`,
+    '--allow-folder', '/Users/owner/OfficeJobs', '--allow-folder', '/Volumes/Share/Reports',
+  ])
+})
+
+test('allowFolders may name one folder', () => {
+  const server = findServer({
+    ...mac,
+    env: { PATH: '/opt/homebrew/bin' },
+    config: { allowFolders: '~/OfficeJobs' },
+    files: files({ programs: ['/opt/homebrew/bin/ofrt'], folders: ['/Users/owner/OfficeJobs'] }),
+  })
+  assert.deepEqual(server.args, ['job', 'mcp', '--allow-folder', '/Users/owner/OfficeJobs'])
+})
+
+test('allowFolders refuses what ofrt would refuse, saying why', () => {
+  const computer = { ...mac, env: { PATH: '/opt/homebrew/bin' }, files: files({ programs: ['/opt/homebrew/bin/ofrt'] }) }
+  assert.throws(() => findServer({ ...computer, config: { allowFolders: ['OfficeJobs'] } }), /needs a full path or one starting with ~, not "OfficeJobs"/)
+  assert.throws(() => findServer({ ...computer, config: { allowFolders: ['~/Missing'] } }), /names "~\/Missing", which is not an existing folder/)
+  assert.throws(() => findServer({ ...computer, config: { allowFolders: [7] } }), /holds folder paths/)
+  assert.throws(
+    () => findServer({ ...computer, config: { args: ['job', 'mcp'], allowFolders: ['~/OfficeJobs'] } }),
+    /Set allowFolders or args, not both/,
+  )
 })

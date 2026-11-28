@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OfficeRoutines",
-    "description": "让智能体通过本机的 OfficeRoutines 读取和修改 Excel、Word 和 PowerPoint 文件；设置好 OfficeRoutines 配套程序后，还能修改在 Office 中打开的文档。工具名称以 mcp__officeroutines__ 开头。请先安装 OfficeRoutines：插件会在 PATH 和安装程序的默认位置查找 ofrt，也可以在插件配置中用 command 和 args 指定。除非 args 包含 --allow-folder，否则智能体可以打开当前账户能访问的任何文件。"
+    "description": "让智能体通过本机的 OfficeRoutines 读取和修改 Excel、Word 和 PowerPoint 文件；设置好 OfficeRoutines 配套程序后，还能修改在 Office 中打开的文档。工具名称以 mcp__officeroutines__ 开头。请先安装 OfficeRoutines：插件会在 PATH 和安装程序的默认位置查找 ofrt。除非在插件配置中设置 allowFolders，否则智能体可以打开当前账户能访问的任何文件。"
   }
 }

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OfficeRoutines",
-    "description": "Lets the agent read and change Excel, Word, and PowerPoint files through OfficeRoutines on this computer, and documents open in Office once the OfficeRoutines companion is set up. Its tools are named mcp__officeroutines__…. Install OfficeRoutines first: the plugin finds ofrt on PATH or where its installers put it, and its configuration can set command and args instead. Unless args include --allow-folder, the agent can open any file your account can."
+    "description": "Lets the agent read and change Excel, Word, and PowerPoint files through OfficeRoutines on this computer, and documents open in Office once the OfficeRoutines companion is set up. Its tools are named mcp__officeroutines__…. Install OfficeRoutines first: the plugin finds ofrt on PATH or where its installers put it. Unless allowFolders is set in the plugin's configuration, the agent can open any file your account can."
   }
 }

@@ -7,7 +7,8 @@ const releases = 'https://github.com/recued/office-routines/releases'
 // findServer works out how DSH starts OfficeRoutines on this computer: the
 // ofrt command, and the Office companion's connection file when the companion
 // has run, so the agent can also reach documents open in Office. ofrt finds
-// OfficeCLI itself. The row's config can name the command and arguments.
+// OfficeCLI itself. The row's config can limit saved files to allowFolders,
+// name the command, or replace the arguments entirely with args.
 export function findServer({
   config = {},
   env = process.env,
@@ -24,6 +25,9 @@ export function findServer({
     )
   }
   if (Array.isArray(config.args) && config.args.every((arg) => typeof arg === 'string')) {
+    if (config.allowFolders !== undefined && config.allowFolders !== null) {
+      throw new Error('Set allowFolders or args, not both: args replaces every argument, so add --allow-folder to it.')
+    }
     return { command, args: [...config.args] }
   }
   const args = ['job', 'mcp']
@@ -31,7 +35,35 @@ export function findServer({
   if (connection) {
     args.push('--excel', connection)
   }
+  for (const folder of allowedFolders(config.allowFolders, home, files, paths)) {
+    args.push('--allow-folder', folder)
+  }
   return { command, args }
+}
+
+// allowedFolders reads allowFolders: one folder or a list, each absolute or
+// starting with ~, and each an existing directory, as ofrt requires.
+function allowedFolders(value, home, files, paths) {
+  if (value === undefined || value === null) {
+    return []
+  }
+  const folders = Array.isArray(value) ? value : [value]
+  return folders.map((folder) => {
+    if (typeof folder !== 'string' || folder.trim() === '') {
+      throw new Error('allowFolders holds folder paths, such as ~/OfficeJobs.')
+    }
+    let full = folder
+    if (folder === '~' || folder.startsWith('~/') || folder.startsWith('~\\')) {
+      full = paths.join(home, folder.slice(1))
+    }
+    if (!paths.isAbsolute(full)) {
+      throw new Error(`allowFolders needs a full path or one starting with ~, not ${JSON.stringify(folder)}.`)
+    }
+    if (!files.isDirectory(full)) {
+      throw new Error(`allowFolders names ${JSON.stringify(folder)}, which is not an existing folder.`)
+    }
+    return full
+  })
 }
 
 const localFiles = {
@@ -50,6 +82,13 @@ const localFiles = {
   isFile(file) {
     try {
       return statSync(file).isFile()
+    } catch {
+      return false
+    }
+  },
+  isDirectory(file) {
+    try {
+      return statSync(file).isDirectory()
     } catch {
       return false
     }
