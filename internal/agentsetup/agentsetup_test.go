@@ -284,14 +284,14 @@ func TestEachAppIsFoundWhereItKeepsItsSetup(t *testing.T) {
 			want := test.want(system)
 			// Until the app has made its folder, it is not set up.
 			if _, err := os.Stat(filepath.Dir(want)); errors.Is(err, os.ErrNotExist) {
-				if _, _, err := open(system, test.app); !NotSetUp(err) {
+				if _, _, err := open(t.Context(), system, test.app); !NotSetUp(err) {
 					t.Fatalf("before the app ran: %v", err)
 				}
 				if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
-			_, store, err := open(system, test.app)
+			_, store, err := open(t.Context(), system, test.app)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -302,10 +302,10 @@ func TestEachAppIsFoundWhereItKeepsItsSetup(t *testing.T) {
 	}
 	system := testSystem(t)
 	system.OS = "linux"
-	if _, _, err := open(system, "claude-desktop"); !NotSetUp(err) {
+	if _, _, err := open(t.Context(), system, "claude-desktop"); !NotSetUp(err) {
 		t.Fatalf("Claude Desktop on Linux: %v", err)
 	}
-	if _, _, err := open(system, "notepad"); err == nil || NotSetUp(err) || !strings.Contains(err.Error(), "claude, claude-desktop, codex") {
+	if _, _, err := open(t.Context(), system, "notepad"); err == nil || NotSetUp(err) || !strings.Contains(err.Error(), "claude, claude-desktop, codex") {
 		t.Fatalf("unknown app: %v", err)
 	}
 }
@@ -515,7 +515,7 @@ func TestClaudeCodeIsSetUpThroughItsOwnCommand(t *testing.T) {
 		}
 		return ""
 	}
-	if _, store, err := open(system, "claude"); err != nil || store.where() != filepath.Join(system.Home, "claude-config", ".claude.json") {
+	if _, store, err := open(t.Context(), system, "claude"); err != nil || store.where() != filepath.Join(system.Home, "claude-config", ".claude.json") {
 		t.Fatalf("with CLAUDE_CONFIG_DIR: %v", err)
 	}
 	system.LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
@@ -589,6 +589,217 @@ func TestCodexIsSetUpThroughItsOwnCommand(t *testing.T) {
 		"transport": map[string]any{"type": "streamable_http", "url": "https://office.example/mcp"}})
 	if _, err := Install(ctx, system, "codex", ofrt); err == nil || !strings.Contains(err.Error(), "a server at https://office.example/mcp") {
 		t.Fatalf("install over a remote server = %v", err)
+	}
+}
+
+// fakeOpenClaw stands in for the openclaw command.
+type fakeOpenClaw struct {
+	t       *testing.T
+	config  string
+	servers map[string]any
+	calls   [][]string
+}
+
+func (f *fakeOpenClaw) run(_ context.Context, program string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, args)
+	if program != "/opt/homebrew/bin/openclaw" {
+		f.t.Fatalf("ran %s", program)
+	}
+	switch {
+	case slices.Equal(args, []string{"config", "file"}):
+		return []byte(f.config + "\n"), nil
+	case slices.Equal(args, []string{"mcp", "list", "--json"}):
+		return json.Marshal(f.servers)
+	case len(args) == 4 && args[1] == "set":
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(args[3]), &entry); err != nil {
+			return nil, err
+		}
+		f.servers[args[2]] = entry
+		return []byte("Saved MCP server\n"), nil
+	case len(args) == 3 && args[1] == "unset":
+		if _, ok := f.servers[args[2]]; !ok {
+			return nil, errors.New("openclaw mcp unset: no MCP server named " + args[2])
+		}
+		delete(f.servers, args[2])
+		return nil, nil
+	}
+	f.t.Fatalf("openclaw %v", args)
+	return nil, nil
+}
+
+func TestOpenClawIsSetUpThroughItsOwnCommand(t *testing.T) {
+	ctx := t.Context()
+	system := testSystem(t)
+	openclaw := &fakeOpenClaw{t: t, config: filepath.Join(system.Home, ".openclaw", "openclaw.json"), servers: map[string]any{
+		"docs": map[string]any{"url": "https://docs.example/mcp", "transport": "streamable-http"},
+	}}
+	system.LookPath = func(name string) (string, error) {
+		if name != "openclaw" {
+			return "", exec.ErrNotFound
+		}
+		return "/opt/homebrew/bin/openclaw", nil
+	}
+	system.Run = openclaw.run
+
+	result, err := Install(ctx, system, "openclaw", ofrt)
+	if err != nil || !result.Changed || result.Config != openclaw.config {
+		t.Fatalf("install = %+v, %v", result, err)
+	}
+	list := []string{"mcp", "list", "--json"}
+	want := [][]string{{"config", "file"}, list, {"mcp", "set", Name, string(encodeEntry(ofrt, commandShape))}, list}
+	if !slices.EqualFunc(openclaw.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q", openclaw.calls)
+	}
+	if got := compact(t, []byte(want[2][3])); got != `{"command":"/opt/homebrew/bin/ofrt","args":["job","mcp","--excel","/Users/owner/Library/Application Support/OfficeRoutines/connection-8765.json"],"env":{"OFRT_OFFICECLI":"/opt/homebrew/bin/officecli"}}` {
+		t.Fatalf("entry = %s", got)
+	}
+
+	openclaw.calls = nil
+	if again, err := Install(ctx, system, "openclaw", ofrt); err != nil || again.Changed || len(openclaw.calls) != 2 {
+		t.Fatalf("second install = %+v, %v, %q", again, err, openclaw.calls)
+	}
+	if !strings.HasSuffix(result.Next, " openclaw mcp probe officeroutines checks that it starts.") {
+		t.Fatalf("next = %q", result.Next)
+	}
+	if result, err := Uninstall(ctx, system, "openclaw"); err != nil || !result.Changed || len(openclaw.servers) != 1 ||
+		result.Next != "Start a new OpenClaw session to load the change." {
+		t.Fatalf("uninstall = %+v, %v, %v", result, err, openclaw.servers)
+	}
+	if result, err := Uninstall(ctx, system, "openclaw"); err != nil || result.Changed {
+		t.Fatalf("second uninstall = %+v, %v", result, err)
+	}
+
+	openclaw.servers[Name] = map[string]any{"url": "https://office.example/mcp", "transport": "streamable-http"}
+	if _, err := Install(ctx, system, "openclaw", ofrt); err == nil || !strings.Contains(err.Error(), "a server at https://office.example/mcp") {
+		t.Fatalf("install over a remote server = %v", err)
+	}
+	if _, err := Uninstall(ctx, system, "openclaw"); err == nil || !strings.Contains(err.Error(), "so it stays") {
+		t.Fatalf("uninstall of a remote server = %v", err)
+	}
+
+	openclaw.config = "openclaw.json"
+	if _, err := Install(ctx, system, "openclaw", ofrt); err == nil || !strings.Contains(err.Error(), "not the path of its setup file") {
+		t.Fatalf("install with a relative config path = %v", err)
+	}
+}
+
+// fakeHermes stands in for the hermes command. Before 0.20.4, config set
+// kept a JSON value as text.
+type fakeHermes struct {
+	t      *testing.T
+	config string
+	values map[string]any
+	calls  [][]string
+	text   bool
+	// ignore makes config set succeed without recording anything.
+	ignore bool
+}
+
+func (f *fakeHermes) run(_ context.Context, program string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, args)
+	if program != "/usr/local/bin/hermes" {
+		f.t.Fatalf("ran %s", program)
+	}
+	notSet := errors.New("hermes config get: Config key not set: " + hermesKey)
+	switch {
+	case slices.Equal(args, []string{"config", "path"}):
+		return []byte(f.config + "\n"), nil
+	case len(args) == 4 && args[1] == "get" && args[3] == "--json":
+		value, ok := f.values[args[2]]
+		if !ok {
+			return nil, notSet
+		}
+		return json.Marshal(value)
+	case len(args) == 4 && args[1] == "set" && f.ignore:
+		return nil, nil
+	case len(args) == 4 && args[1] == "set":
+		var value any = args[3]
+		if !f.text {
+			if err := json.Unmarshal([]byte(args[3]), &value); err != nil {
+				return nil, err
+			}
+		}
+		f.values[args[2]] = value
+		return []byte("✓ Set " + args[2] + "\n"), nil
+	case len(args) == 3 && args[1] == "unset":
+		if _, ok := f.values[args[2]]; !ok {
+			return nil, notSet
+		}
+		delete(f.values, args[2])
+		return nil, nil
+	}
+	f.t.Fatalf("hermes %v", args)
+	return nil, nil
+}
+
+func TestHermesIsSetUpThroughItsOwnCommand(t *testing.T) {
+	ctx := t.Context()
+	system := testSystem(t)
+	hermes := &fakeHermes{t: t, config: filepath.Join(system.Home, ".hermes", "config.yaml"), values: map[string]any{}}
+	system.LookPath = func(name string) (string, error) {
+		if name != "hermes" {
+			return "", exec.ErrNotFound
+		}
+		return "/usr/local/bin/hermes", nil
+	}
+	system.Run = hermes.run
+
+	result, err := Install(ctx, system, "hermes-agent", ofrt)
+	if err != nil || !result.Changed || result.Config != hermes.config {
+		t.Fatalf("install = %+v, %v", result, err)
+	}
+	get := []string{"config", "get", hermesKey, "--json"}
+	want := [][]string{{"config", "path"}, get, {"config", "set", hermesKey, string(encodeEntry(ofrt, commandShape))}, get}
+	if !slices.EqualFunc(hermes.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q", hermes.calls)
+	}
+
+	hermes.calls = nil
+	if again, err := Install(ctx, system, "hermes", ofrt); err != nil || again.Changed || len(hermes.calls) != 2 {
+		t.Fatalf("second install = %+v, %v, %q", again, err, hermes.calls)
+	}
+	if result, err := Uninstall(ctx, system, "hermes"); err != nil || !result.Changed || len(hermes.values) != 0 {
+		t.Fatalf("uninstall = %+v, %v, %v", result, err, hermes.values)
+	}
+	if result, err := Uninstall(ctx, system, "hermes"); err != nil || result.Changed {
+		t.Fatalf("second uninstall = %+v, %v", result, err)
+	}
+
+	// An older Hermes keeps the value as text; it is taken out again and
+	// the error says what to add by hand.
+	hermes.text = true
+	_, err = Install(ctx, system, "hermes", ofrt)
+	if err == nil || !strings.Contains(err.Error(), "saved the server as text") ||
+		!strings.Contains(err.Error(), "under mcp_servers in "+hermes.config+": "+Name+": {") || len(hermes.values) != 0 {
+		t.Fatalf("install through an older Hermes = %v, %v", err, hermes.values)
+	}
+	hermes.text = false
+
+	// A command that reports success without making the change is caught.
+	hermes.ignore = true
+	if _, err := Install(ctx, system, "hermes", ofrt); err == nil || !strings.Contains(err.Error(), "does not hold the change") {
+		t.Fatalf("install through a hermes that did nothing = %v", err)
+	}
+	hermes.ignore = false
+
+	hermes.values[hermesKey] = map[string]any{"url": "https://office.example/mcp"}
+	if _, err := Install(ctx, system, "hermes", ofrt); err == nil || !strings.Contains(err.Error(), "a server at https://office.example/mcp") {
+		t.Fatalf("install over a remote server = %v", err)
+	}
+	if _, err := Uninstall(ctx, system, "hermes"); err == nil || !strings.Contains(err.Error(), "so it stays") {
+		t.Fatalf("uninstall of a remote server = %v", err)
+	}
+
+	// Any other refusal from hermes stops the install.
+	system.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if slices.Equal(args, []string{"config", "path"}) {
+			return []byte(hermes.config), nil
+		}
+		return nil, errors.New("hermes config get: config.yaml is not valid YAML")
+	}
+	if _, err := Install(ctx, system, "hermes", ofrt); err == nil || !strings.Contains(err.Error(), "not valid YAML") {
+		t.Fatalf("install over an unreadable config = %v", err)
 	}
 }
 

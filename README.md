@@ -54,10 +54,10 @@ ofrt job mcp install claude-desktop
 ```
 
 The same command sets up `claude` (Claude Code), `codex`, `cursor`,
-`vscode`, `opencode`, and `lms` (LM Studio). Restart the app or start a
-new session to load it. When the Office companion is running, the agent
-can also reach documents open in Office. To limit saved-file access, add
-`--allow-folder` once per directory.
+`vscode`, `opencode`, `lms` (LM Studio), `openclaw`, and `hermes` (Hermes
+Agent). Restart the app or start a new session to load it. When the Office
+companion is running, the agent can also reach documents open in Office.
+To limit saved-file access, add `--allow-folder` once per directory.
 [MCP setup](docs/mcp.md#connect-to-another-local-mcp-client)
 
 For Recued, add OfficeRoutines in **Settings → Connections**. For an agent

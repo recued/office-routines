@@ -47,11 +47,15 @@ ofrt job mcp install cursor          # Cursor
 ofrt job mcp install vscode          # VS Code with GitHub Copilot
 ofrt job mcp install opencode        # OpenCode
 ofrt job mcp install lms             # LM Studio
+ofrt job mcp install openclaw        # OpenClaw
+ofrt job mcp install hermes          # Hermes Agent
 ```
 
-Then restart the app, or start a new session, to load it. Run
-`ofrt job mcp list` to see where OfficeRoutines is set up, and
-`ofrt job mcp uninstall` with the app's name to remove it.
+Then restart the app, or start a new session, to load it. In OpenClaw,
+`openclaw mcp probe officeroutines` checks that it starts, and in Hermes
+Agent, `hermes mcp test officeroutines` does. Run `ofrt job mcp list` to
+see where OfficeRoutines is set up, and `ofrt job mcp uninstall` with the
+app's name to remove it.
 
 - The app starts this `ofrt` with the OfficeCLI that `ofrt job doctor`
   finds. When the Office companion is running, the app also gets its
@@ -60,10 +64,15 @@ Then restart the app, or start a new session, to load it. Run
 - Without `--allow-folder`, the agent can open any file your account can.
   Add `--allow-folder` once per directory to limit it. Add `--recipes` to
   use another recipe library.
-- Claude Code and Codex are changed with their own `claude mcp` and
-  `codex mcp` commands. The other apps keep a JSON file, which is changed
-  in place: their other settings and servers stay as they are. A file with
-  comments is left alone, and the command prints the entry to add yourself.
+- Claude Code, Codex, OpenClaw, and Hermes Agent are changed with their
+  own `claude mcp`, `codex mcp`, `openclaw mcp`, and `hermes config`
+  commands. The other apps keep a JSON file, which is changed in place:
+  their other settings and servers stay as they are. A file with comments
+  is left alone, and the command prints the entry to add yourself.
+- Hermes Agent needs version 0.20.4 or later. An older one, such as the
+  0.19.0 release on PyPI, keeps the entry as text it cannot start, so the
+  install takes it out again and prints the entry to add to `config.yaml`
+  yourself.
 - An app's other server named `officeroutines`, such as a remote
   connection, is not replaced.
 

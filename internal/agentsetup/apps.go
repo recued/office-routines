@@ -1,6 +1,7 @@
 package agentsetup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,7 @@ func configFile(app, path, key string, shape shape, fresh ...member) (store, err
 	return fileStore{path: path, key: key, shape: shape, fresh: fresh}, nil
 }
 
-func claudeDesktopStore(system System) (store, error) {
+func claudeDesktopStore(_ context.Context, system System) (store, error) {
 	const file = "claude_desktop_config.json"
 	switch system.OS {
 	case "darwin":
@@ -45,20 +46,20 @@ func claudeDesktopStore(system System) (store, error) {
 	return nil, notSetUp{"Claude Desktop is available for macOS and Windows only"}
 }
 
-func cursorStore(system System) (store, error) {
+func cursorStore(_ context.Context, system System) (store, error) {
 	return configFile("Cursor", filepath.Join(system.Home, ".cursor", "mcp.json"), "mcpServers", commandShape)
 }
 
 // vsCodeStore uses the user profile's mcp.json, where `code --add-mcp` adds
 // servers.
-func vsCodeStore(system System) (store, error) {
+func vsCodeStore(_ context.Context, system System) (store, error) {
 	return configFile("VS Code", filepath.Join(system.ConfigDir, "Code", "User", "mcp.json"), "servers", commandShape)
 }
 
 // lmStudioStore finds LM Studio's home the way LM Studio does: the folder
 // named in ~/.lmstudio-home-pointer, else ~/.cache/lm-studio when it exists,
 // else ~/.lmstudio.
-func lmStudioStore(system System) (store, error) {
+func lmStudioStore(_ context.Context, system System) (store, error) {
 	home := system.Home
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
 		home = resolved
@@ -74,7 +75,7 @@ func lmStudioStore(system System) (store, error) {
 
 // openCodeStore uses opencode.json in OpenCode's global folder. OpenCode also
 // reads opencode.jsonc there, which stays as it is.
-func openCodeStore(system System) (store, error) {
+func openCodeStore(_ context.Context, system System) (store, error) {
 	config := system.Getenv("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(config) {
 		config = filepath.Join(system.Home, ".config")
@@ -91,7 +92,7 @@ type claudeCLI struct {
 	run     func(ctx context.Context, program string, args ...string) ([]byte, error)
 }
 
-func claudeCodeStore(system System) (store, error) {
+func claudeCodeStore(_ context.Context, system System) (store, error) {
 	program, err := system.LookPath("claude")
 	if err != nil {
 		return nil, notSetUp{"Claude Code's claude command is not on PATH. Run this again where claude runs"}
@@ -141,7 +142,7 @@ type codexCLI struct {
 	run     func(ctx context.Context, program string, args ...string) ([]byte, error)
 }
 
-func codexStore(system System) (store, error) {
+func codexStore(_ context.Context, system System) (store, error) {
 	program, err := system.LookPath("codex")
 	if err != nil {
 		return nil, notSetUp{"Codex's codex command is not on PATH. Run this again where codex runs"}
@@ -217,6 +218,164 @@ func (c codexCLI) update(ctx context.Context, decide func(*entry) (*Server, erro
 	return true, recorded(ctx, c, "Codex", next)
 }
 
+// OpenClaw keeps its servers under mcp.servers in openclaw.json, which may
+// hold JSON5; the openclaw command changes them and reports them as JSON.
+type openClawCLI struct {
+	program string
+	config  string
+	run     func(ctx context.Context, program string, args ...string) ([]byte, error)
+}
+
+func openClawStore(ctx context.Context, system System) (store, error) {
+	program, err := system.LookPath("openclaw")
+	if err != nil {
+		return nil, notSetUp{"OpenClaw's openclaw command is not on PATH. Run this again where openclaw runs"}
+	}
+	config, err := printedPath(ctx, system, program, "config", "file")
+	if err != nil {
+		return nil, err
+	}
+	return openClawCLI{program: program, config: config, run: system.Run}, nil
+}
+
+func (c openClawCLI) where() string { return c.config }
+
+func (c openClawCLI) read(ctx context.Context) (*entry, error) {
+	output, err := c.run(ctx, c.program, "mcp", "list", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var servers map[string]json.RawMessage
+	if err := json.Unmarshal(output, &servers); err != nil {
+		return nil, fmt.Errorf("openclaw mcp list --json printed something OfficeRoutines cannot read: %v", err)
+	}
+	if raw, ok := servers[Name]; ok {
+		return decodeEntry(raw, commandShape), nil
+	}
+	return nil, nil
+}
+
+func (c openClawCLI) update(ctx context.Context, decide func(*entry) (*Server, error)) (bool, error) {
+	current, err := c.read(ctx)
+	if err != nil {
+		return false, err
+	}
+	next, err := decide(current)
+	if err != nil || unchanged(current, next) {
+		return false, err
+	}
+	if next == nil {
+		_, err = c.run(ctx, c.program, "mcp", "unset", Name)
+	} else {
+		// set replaces the whole entry, and unlike add it does not start the
+		// server first.
+		_, err = c.run(ctx, c.program, "mcp", "set", Name, string(encodeEntry(*next, commandShape)))
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, recorded(ctx, c, "OpenClaw", next)
+}
+
+// Hermes Agent keeps its servers under mcp_servers in config.yaml; the hermes
+// command changes them and reports them as JSON. hermes mcp add would start
+// the server and ask questions first, so the entry is set as one value.
+type hermesCLI struct {
+	program string
+	config  string
+	run     func(ctx context.Context, program string, args ...string) ([]byte, error)
+}
+
+// hermesKey is OfficeRoutines' entry in Hermes's config.
+const hermesKey = "mcp_servers." + Name
+
+func hermesStore(ctx context.Context, system System) (store, error) {
+	program, err := system.LookPath("hermes")
+	if err != nil {
+		return nil, notSetUp{"Hermes Agent's hermes command is not on PATH. Run this again where hermes runs"}
+	}
+	config, err := printedPath(ctx, system, program, "config", "path")
+	if err != nil {
+		return nil, err
+	}
+	return hermesCLI{program: program, config: config, run: system.Run}, nil
+}
+
+func (c hermesCLI) where() string { return c.config }
+
+func (c hermesCLI) read(ctx context.Context) (*entry, error) {
+	raw, found, err := c.get(ctx)
+	if !found || err != nil {
+		return nil, err
+	}
+	return decodeEntry(raw, commandShape), nil
+}
+
+// get returns Hermes's JSON for OfficeRoutines' entry, and whether there is one.
+func (c hermesCLI) get(ctx context.Context) (json.RawMessage, bool, error) {
+	output, err := c.run(ctx, c.program, "config", "get", hermesKey, "--json")
+	if err != nil {
+		if strings.Contains(err.Error(), "Config key not set") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return bytes.TrimSpace(output), true, nil
+}
+
+func (c hermesCLI) update(ctx context.Context, decide func(*entry) (*Server, error)) (bool, error) {
+	current, err := c.read(ctx)
+	if err != nil {
+		return false, err
+	}
+	next, err := decide(current)
+	if err != nil || unchanged(current, next) {
+		return false, err
+	}
+	if next == nil {
+		if _, err := c.run(ctx, c.program, "config", "unset", hermesKey); err != nil {
+			return false, err
+		}
+		return true, recorded(ctx, c, "Hermes Agent", nil)
+	}
+	value := string(encodeEntry(*next, commandShape))
+	if _, err := c.run(ctx, c.program, "config", "set", hermesKey, value); err != nil {
+		return false, err
+	}
+	raw, found, err := c.get(ctx)
+	if err != nil {
+		return true, err
+	}
+	// Before 0.20.4, Hermes kept a JSON value as text, which it cannot start.
+	if found && bytes.HasPrefix(raw, []byte(`"`)) {
+		if _, err := c.run(ctx, c.program, "config", "unset", hermesKey); err != nil {
+			return true, err
+		}
+		return true, fmt.Errorf("this Hermes Agent saved the server as text, which it cannot start, so OfficeRoutines removed it again. "+
+			"Update Hermes Agent, then run this again. To add OfficeRoutines yourself, put this under mcp_servers in %s: %s: %s",
+			c.config, Name, value)
+	}
+	var got *entry
+	if found {
+		got = decodeEntry(raw, commandShape)
+	}
+	return true, holds(got, next, "Hermes Agent", c.config)
+}
+
+// printedPath runs an app command that prints the path of its setup file.
+func printedPath(ctx context.Context, system System, program string, args ...string) (string, error) {
+	output, err := system.Run(ctx, program, args...)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	path := strings.TrimSpace(lines[len(lines)-1])
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("%s %s printed %q, not the path of its setup file", filepath.Base(program), strings.Join(args, " "), path)
+	}
+	return path, nil
+}
+
 func unchanged(current *entry, next *Server) bool {
 	if next == nil {
 		return current == nil
@@ -230,8 +389,12 @@ func recorded(ctx context.Context, s store, app string, want *Server) error {
 	if err != nil {
 		return err
 	}
+	return holds(got, want, app, s.where())
+}
+
+func holds(got *entry, want *Server, app, config string) error {
 	if !unchanged(got, want) {
-		return fmt.Errorf("%s's command succeeded, but %s does not hold the change", app, s.where())
+		return fmt.Errorf("%s's command succeeded, but %s does not hold the change", app, config)
 	}
 	return nil
 }

@@ -1,10 +1,11 @@
 // Package agentsetup adds OfficeRoutines to the MCP setup of the AI agent apps
 // on this computer, removes it, and reports where it is set up.
 //
-// Each app keeps its MCP servers in its own place. Claude Code and Codex are
-// changed through their own commands. The others keep a JSON file, which is
-// edited in place: every other setting and server keeps its value and order,
-// and a file OfficeRoutines cannot read exactly is left alone.
+// Each app keeps its MCP servers in its own place. Claude Code, Codex, Hermes
+// Agent and OpenClaw are changed through their own commands. The others keep
+// a JSON file, which is edited in place: every other setting and server keeps
+// its value and order, and a file OfficeRoutines cannot read exactly is left
+// alone.
 package agentsetup
 
 import (
@@ -87,27 +88,38 @@ type App struct {
 	Name    string
 	Aliases []string
 	// Next says what makes the app load a change.
-	Next  string
-	store func(System) (store, error)
+	Next string
+	// Check names the app's own command that starts the server to check it,
+	// suggested after an install.
+	Check string
+	// store finds where the app keeps its servers. It may run the app's own
+	// command to ask.
+	store func(context.Context, System) (store, error)
 }
 
 // Apps lists the apps OfficeRoutines can be set up in. The keys and aliases
 // include the ones `officecli mcp` takes.
 var Apps = []App{
 	{Key: "claude", Name: "Claude Code", Aliases: []string{"claude-code"},
-		Next: "Start a new Claude Code session to use it.", store: claudeCodeStore},
+		Next: "Start a new Claude Code session to load the change.", store: claudeCodeStore},
 	{Key: "claude-desktop", Name: "Claude Desktop",
-		Next: "Quit and reopen Claude Desktop to load it.", store: claudeDesktopStore},
+		Next: "Quit and reopen Claude Desktop to load the change.", store: claudeDesktopStore},
 	{Key: "codex", Name: "Codex",
-		Next: "Start a new Codex session to use it.", store: codexStore},
+		Next: "Start a new Codex session to load the change.", store: codexStore},
 	{Key: "cursor", Name: "Cursor",
-		Next: "Restart Cursor to load it.", store: cursorStore},
+		Next: "Restart Cursor to load the change.", store: cursorStore},
+	{Key: "hermes", Name: "Hermes Agent", Aliases: []string{"hermes-agent"},
+		Next:  "Run /reload-mcp in a Hermes chat, or start a new one, to load the change.",
+		Check: "hermes mcp test " + Name, store: hermesStore},
 	{Key: "lms", Name: "LM Studio", Aliases: []string{"lmstudio", "lm-studio"},
-		Next: "Restart LM Studio to load it.", store: lmStudioStore},
+		Next: "Restart LM Studio to load the change.", store: lmStudioStore},
+	{Key: "openclaw", Name: "OpenClaw",
+		Next:  "Start a new OpenClaw session to load the change.",
+		Check: "openclaw mcp probe " + Name, store: openClawStore},
 	{Key: "opencode", Name: "OpenCode",
-		Next: "Start a new OpenCode session to use it.", store: openCodeStore},
+		Next: "Start a new OpenCode session to load the change.", store: openCodeStore},
 	{Key: "vscode", Name: "VS Code", Aliases: []string{"code", "copilot"},
-		Next: "Reload VS Code to load it.", store: vsCodeStore},
+		Next: "Reload VS Code to load the change.", store: vsCodeStore},
 }
 
 // Keys names the apps for a usage message.
@@ -168,7 +180,7 @@ type Result struct {
 // OfficeRoutines entry. It refuses to replace a different server that took
 // the name.
 func Install(ctx context.Context, system System, key string, server Server) (Result, error) {
-	app, store, err := open(system, key)
+	app, store, err := open(ctx, system, key)
 	if err != nil {
 		return Result{}, err
 	}
@@ -188,6 +200,9 @@ func Install(ctx context.Context, system System, key string, server Server) (Res
 	result := Result{App: app.Key, Name: app.Name, Config: store.where(), Server: &server, Changed: changed}
 	if changed {
 		result.Next = app.Next
+		if app.Check != "" {
+			result.Next += " " + app.Check + " checks that it starts."
+		}
 	}
 	return result, nil
 }
@@ -195,7 +210,7 @@ func Install(ctx context.Context, system System, key string, server Server) (Res
 // Uninstall removes the OfficeRoutines entry from the app. A different
 // server that took the name stays.
 func Uninstall(ctx context.Context, system System, key string) (Result, error) {
-	app, store, err := open(system, key)
+	app, store, err := open(ctx, system, key)
 	if err != nil {
 		return Result{}, err
 	}
@@ -232,7 +247,7 @@ func List(ctx context.Context, system System) []Status {
 	statuses := make([]Status, 0, len(Apps))
 	for _, app := range Apps {
 		status := Status{App: app.Key, Name: app.Name}
-		store, err := app.store(system)
+		store, err := app.store(ctx, system)
 		if err != nil {
 			status.Problem = err.Error()
 			statuses = append(statuses, status)
@@ -258,12 +273,12 @@ func List(ctx context.Context, system System) []Status {
 	return statuses
 }
 
-func open(system System, key string) (App, store, error) {
+func open(ctx context.Context, system System, key string) (App, store, error) {
 	app, err := find(key)
 	if err != nil {
 		return App{}, nil, err
 	}
-	store, err := app.store(system)
+	store, err := app.store(ctx, system)
 	return app, store, err
 }
 
