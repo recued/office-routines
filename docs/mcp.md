@@ -307,6 +307,34 @@ paragraph's text or style, or an undone removal, restores the paragraph
 from a copy taken first, with its runs and formatting. Each copy stays
 in the pane and is dropped when its transaction ends.
 
+### Office versions and limits
+
+The pane checks these JavaScript API requirement sets in the open app:
+
+| Needs | For |
+| --- | --- |
+| ExcelApi 1.9, WordApi 1.5, PowerPointApi 1.4 | The pane in each app |
+| ExcelApi 1.16 | Keeping text that looks like a number as text |
+| PowerPointApi 1.8 (16.96 on a Mac, 2504 on Windows) | Removing a slide or a shape |
+
+Microsoft lists the Office builds for each set in its
+[requirement set tables](https://learn.microsoft.com/en-us/javascript/api/requirement-sets/powerpoint/powerpoint-api-requirement-sets).
+Live commands have been tested with desktop Office for Mac 16.82 and
+16.115 on Apple Silicon. They have not yet been tested with desktop
+Office for Windows.
+
+Known limits in an open document:
+
+- Office has no call that opens a task pane from outside Office. A file
+  already open without its pane needs the pane opened there.
+- Word never deletes a document's last paragraph. Removing it empties it,
+  and an undo puts the copy back into it.
+- An Excel fill undo restores a theme colour as a fixed colour, and a
+  white fill as no fill.
+- On a Mac, macOS asks once whether OfficeRoutines may control
+  PowerPoint, which it needs to save a deck. The first save waits for
+  that answer.
+
 ### Tools
 
 | Tool | Use |
