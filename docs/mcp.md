@@ -332,6 +332,10 @@ Known limits in an open document:
   and an undo puts the copy back into it.
 - An Excel fill undo restores a theme colour as a fixed colour, and a
   white fill as no fill.
+- A file synced from OneDrive or SharePoint works as a local file while it
+  is closed. Office can report an open one by its cloud address instead of
+  its path, and then the document is reachable only by its alias. This is
+  not tested.
 - On a Mac, macOS asks once whether OfficeRoutines may control
   PowerPoint, which it needs to save a deck. The first save waits for
   that answer.
