@@ -1,10 +1,32 @@
 # OfficeRoutines
 
-Record edits in Excel, Word, or PowerPoint and replay them on the next batch
-of files. Run a recipe from the terminal, the Office add-in, or an AI agent.
-OfficeRoutines works with your existing OfficeCLI installation.
+Give an AI agent Excel, Word, and PowerPoint. It can work step by step,
+reading and changing a document element by element, or run a recipe:
+recorded edits replayed on the next batch of files in one checked tool
+call. It works on saved files, and on documents open in Office through the
+OfficeRoutines pane. Connect Recued or any MCP client, on this computer or
+from another one.
 
-[Install](#install-and-check-your-setup) · [Try an example](#apply-the-weekly-sales-review-to-two-workbooks) · [Use with Recued](#use-officeroutines-with-recued) · [Remote MCP](#remote-mcp)
+[Install](#install-and-check-your-setup) · [Connect an agent](#connect-an-agent) · [Try a recipe](#try-a-recipe) · [Already use OfficeCLI?](#already-use-officecli) · [Use with Recued](#use-officeroutines-with-recued) · [Remote MCP](#remote-mcp)
+
+## What an agent can do
+
+- **Change what is on screen.** With its OfficeRoutines pane connected, a
+  document open in Office changes as the agent works, as one transaction.
+  If a step fails, the earlier steps are undone, and the result says
+  whether the document is back as it was. Save in Office, or ask the agent
+  to. The pane is in preview.
+- **Change saved files safely.** A closed file changes through a locked
+  working copy. Each write is read back before the copy replaces the file.
+- **Repeat work in one call.** A recipe replays recorded edits on new files
+  and checks the result. In a measured weekly review, the recipe took 4
+  model requests where one OfficeCLI command per edit took 13.
+- **Recover an outcome.** A change can carry a run ID, so an agent that
+  lost its connection can ask whether the change happened.
+- **Copy or export.** Copy a document as it is on screen, unsaved changes
+  included, or make a PDF of it.
+
+[Document tools](docs/mcp.md#read-and-edit-document-contents) · [Recipes](docs/mcp.md#discover-and-run-routines) · [Recover an outcome](docs/mcp.md#recover-an-outcome)
 
 ## Install and check your setup
 
@@ -13,6 +35,8 @@ Office add-in and desktop setup are in preview. Start with the CLI and
 MCP for saved-file jobs and recipe replay.
 [Apple Silicon Mac](docs/macos-release.md) · [Linux and Windows](docs/portable-install.md) · [Build from source](docs/getting-started.md#build-the-cli-from-source)
 
+Install OfficeCLI too: recipes and document commands use it.
+[Install OfficeCLI](https://github.com/iOfficeAI/OfficeCLI#for-humans)
 Once `ofrt` is on your PATH, check the build and the OfficeCLI executable
 it found.
 
@@ -21,17 +45,43 @@ ofrt job version
 ofrt job doctor
 ```
 
+## Connect an agent
+
+Add OfficeRoutines to an agent app on this computer with one command.
+
+```sh
+ofrt job mcp install claude-desktop
+```
+
+The same command sets up `claude` (Claude Code), `codex`, `cursor`,
+`vscode`, `opencode`, and `lms` (LM Studio). Restart the app or start a
+new session to load it. When the Office companion is running, the agent
+can also reach documents open in Office. To limit saved-file access, add
+`--allow-folder` once per directory.
+[MCP setup](docs/mcp.md#connect-to-another-local-mcp-client)
+
+For Recued, add OfficeRoutines in **Settings → Connections**. For an agent
+on another computer, start the HTTPS listener.
+[Connect to Recued](docs/mcp.md#connect-to-recued) · [Remote MCP](#remote-mcp)
+
 ## Already use OfficeCLI?
 
-Use `ofrt` with the same arguments you pass to OfficeCLI. It forwards the
-command to your installed executable. [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI)
+OfficeRoutines runs on your OfficeCLI installation and is tested with
+OfficeCLI 1.0.143 to 1.0.163. `ofrt` forwards OfficeCLI's own arguments to
+your installed executable, so existing scripts work unchanged. An optional
+alias keeps the `officecli` command name.
+[OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) · [Set up the alias](docs/getting-started.md#keep-an-existing-scripts-command-name)
 
 ```sh
 ofrt get report.xlsx /Sheet1/A1 --json
 ```
 
-Existing scripts can keep calling `officecli` with an optional drop-in
-alias. [Set up the alias](docs/getting-started.md#keep-an-existing-scripts-command-name)
+On top of OfficeCLI, an agent can change documents open in Office, run
+recipes, and copy or export what is on screen. Writes are read back, and a
+run ID recovers an outcome. `ofrt job mcp install` takes the same app names
+as `officecli mcp`. If you use both, keep `officecli mcp` as its own entry.
+
+## Try a recipe
 
 ### Apply the weekly sales review to two workbooks
 
@@ -92,25 +142,14 @@ an update to a large styled workbook.
 
 ## Use OfficeRoutines with Recued
 
-We built OfficeRoutines for Recued, a self-hosted gateway for choosing
-which files, accounts, and tools your AI can use. Ask Recued to run the
-weekly sales review in Chat. It can find the recipe by description, ask
-you to approve the write, and record the result in your run history.
+OfficeRoutines comes from Recued, a self-hosted gateway for choosing which
+files, accounts, and tools your AI can use. Like Recued, it gives an agent
+two ways to work: commands, step by step, for new work, and recipes for
+work that repeats. Ask Recued to run the weekly sales review in Chat. It
+can find the recipe by description, ask you to approve the write, and
+record the result in your run history.
 
 [Explore Recued](https://recued.com/) · [Install Recued](https://recued.com/get-started) · [Recued on GitHub](https://github.com/recued/recued) · [Connect OfficeRoutines to Recued](docs/mcp.md#connect-to-recued)
-
-## Connect another MCP client
-
-Connect any client that supports MCP over stdio. Set its command to
-`ofrt` and its arguments to `job` and `mcp`. It can discover recipes,
-apply them, and recover a stored run outcome.
-[Local MCP setup](docs/mcp.md#connect-to-another-local-mcp-client)
-
-An agent can also read and change Excel, Word, and PowerPoint files
-element by element. A document open with its OfficeRoutines pane changes
-on screen, as one transaction, and a closed file through a verified
-working copy. Each change can be saved or kept on screen for review.
-[Document tools](docs/mcp.md#read-and-edit-document-contents)
 
 ## Remote MCP
 
