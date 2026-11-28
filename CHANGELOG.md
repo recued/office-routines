@@ -13,6 +13,9 @@
 - `officeroutines_copy` copies a file to a new path, or makes a PDF of it.
   A document open with its pane is copied as it is on screen. A copy
   never replaces an existing file.
+- `ofrt job mcp install` adds OfficeRoutines to Claude Code, Claude
+  Desktop, Codex, Cursor, VS Code, OpenCode, or LM Studio, with the
+  companion's connection file when it runs. `list` and `uninstall` go with it.
 - `ofrt job doctor` names the OfficeCLI releases OfficeRoutines is tested
   with, now 1.0.143 to 1.0.163, and warns about one outside them.
 - A change named by `run_id` applies once, and

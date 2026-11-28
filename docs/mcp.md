@@ -36,8 +36,40 @@ must be in the service's PATH or a standard install location.
 
 ## Connect to another local MCP client
 
-In a client that uses an `mcpServers` JSON configuration, add an entry like
-this. Replace the paths with those on the machine running the client.
+Run `ofrt job mcp install` with the app's name. It adds OfficeRoutines to
+that app's MCP setup and prints what it added.
+
+```sh
+ofrt job mcp install claude          # Claude Code
+ofrt job mcp install claude-desktop  # Claude Desktop
+ofrt job mcp install codex           # Codex
+ofrt job mcp install cursor          # Cursor
+ofrt job mcp install vscode          # VS Code with GitHub Copilot
+ofrt job mcp install opencode        # OpenCode
+ofrt job mcp install lms             # LM Studio
+```
+
+Then restart the app, or start a new session, to load it. Run
+`ofrt job mcp list` to see where OfficeRoutines is set up, and
+`ofrt job mcp uninstall` with the app's name to remove it.
+
+- The app starts this `ofrt` with the OfficeCLI that `ofrt job doctor`
+  finds. When the Office companion is running, the app also gets its
+  connection file, so the agent can edit documents open in Office. Run the
+  install again after you start the companion or move `ofrt`.
+- Without `--allow-folder`, the agent can open any file your account can.
+  Add `--allow-folder` once per directory to limit it. Add `--recipes` to
+  use another recipe library.
+- Claude Code and Codex are changed with their own `claude mcp` and
+  `codex mcp` commands. The other apps keep a JSON file, which is changed
+  in place: their other settings and servers stay as they are. A file with
+  comments is left alone, and the command prints the entry to add yourself.
+- An app's other server named `officeroutines`, such as a remote
+  connection, is not replaced.
+
+For another app, add an entry yourself. In a client that uses an
+`mcpServers` JSON configuration, add an entry like this. Replace the paths
+with those on the machine running the client.
 
 ```json
 {

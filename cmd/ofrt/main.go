@@ -52,12 +52,17 @@ func runJob(args []string) int {
                     [--listen host:port --token-file file [--cert file --key file]]
                     [--allow-folder directory ...]
        ofrt job mcp --listen host:port --private-https directory --endpoint https://host:port/mcp
+       ofrt job mcp install <app> [--excel connection.json] [--recipes directory] [--allow-folder directory ...]
+       ofrt job mcp uninstall <app> | ofrt job mcp list
        ofrt job serve --cert file --key file --addin directory --connection file [--workbooks aliases.json] [--enrollment file] [--recipes directory]`
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(os.Stdout, usage)
 		return 0
 	}
 	if args[0] == "mcp" {
+		if len(args) > 1 && (args[1] == "install" || args[1] == "uninstall" || args[1] == "list") {
+			return runAgentSetup(args[1], args[2:])
+		}
 		return runJobMCP(args[1:])
 	}
 	if args[0] == "serve" {
