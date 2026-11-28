@@ -73,9 +73,14 @@ binary and choose a saved job for work they currently script or repeat by hand.
   Disconnect, and Reconnect controls. Store enrollment and per-workbook
   preferences across restarts. Verify a fresh live read and write after
   relaunching Excel and the companion on macOS arm64.
-- [ ] Provide automatic pane activation when a newly selected live workbook
-  lacks an OfficeRoutines pane. Qualify native workbook path changes before
-  relying on unattended replay across Save As.
+- [x] Open a closed file with its OfficeRoutines pane when a change is kept
+  on screen: name the add-in in the file's task pane part through the
+  verified working copy, then open it. Verified with Word and PowerPoint
+  16.115 on macOS arm64.
+- [ ] Qualify native workbook path changes before relying on unattended
+  replay across Save As. A file already open without its pane still needs
+  the pane opened by hand: Office has no call that opens a task pane from
+  outside it.
 - [ ] Qualify supported desktop Office versions with two open workbooks,
   unsolicited changes, large-range reads, and an unattended run with Excel
   open. Include deployment and recovery instructions.
@@ -118,8 +123,9 @@ binary and choose a saved job for work they currently script or repeat by hand.
   with mismatched date systems publishes no copies.
 - [ ] Exercise the native file chooser interactively and verify first-time
   certificate approval and pane activation from a clean macOS user account.
-- [ ] Qualify a supported deployment method for users beyond the controlled
-  Mac test pane pilot.
+- [x] Choose the deployment method: the add-in is sideloaded on both
+  platforms, from the Mac package and from the PowerShell install on
+  Windows. Windows binaries are not code-signed.
 
 ## Comparison and release
 

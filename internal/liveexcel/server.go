@@ -292,6 +292,7 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/office", s.office)
 	mux.HandleFunc("POST /v1/office-run", s.officeRun)
 	mux.HandleFunc("POST /v1/live-documents", s.liveDocuments)
+	mux.HandleFunc("POST /v1/task-panes", s.taskPanes)
 	mux.HandleFunc("POST /v1/pairing-code", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(frame{Type: "done", PairingCode: s.workbooks.pairingCode()})
 	})

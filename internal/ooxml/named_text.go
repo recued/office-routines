@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -23,6 +24,17 @@ const (
 	WordApp   App = "word"
 	SlidesApp App = "powerpoint"
 )
+
+// AppFor reports the app that opens a file, by its extension.
+func AppFor(file string) (App, bool) {
+	extension := strings.ToLower(filepath.Ext(file))
+	for _, app := range []App{Excel, WordApp, SlidesApp} {
+		if app.Extension() == extension {
+			return app, true
+		}
+	}
+	return "", false
+}
 
 func (app App) Extension() string {
 	switch app {

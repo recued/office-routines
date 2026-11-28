@@ -252,8 +252,13 @@ Each change takes `save`. The default, `true`, saves the change in the
 file. `save: false` keeps the change on screen only, so someone can
 review it before `officeroutines_save` makes it durable. For a closed
 file, OfficeRoutines opens it in Office and waits up to a minute for its
-pane to connect, then makes the change there. If the pane does not open
-with the document, open it in Office within that minute.
+pane to connect, then makes the change there. First it sets the file to
+open with the pane, the way Office keeps a pane that was open when a
+document was saved, and the result says so. This adds a task pane part
+that names the add-in, through the same locked, verified working copy
+as other changes. The add-in id comes from the manifests the companion
+keeps beside its pane. If the file cannot be changed, or the companion
+has no manifest for the app, open the pane in Office within that minute.
 
 ### Saved files
 

@@ -11,7 +11,9 @@ package officecmd
 //     is refused until the pane is open, because writing the saved file under
 //     Office would be lost on Office's next save;
 //   - closed: OfficeCLI changes the saved file, unless the caller asked to keep
-//     the change on screen only, which opens the file in Office first.
+//     the change on screen only, which opens the file in Office first. Office
+//     opens a pane with a file whose package names it, so the file is given
+//     that part before it opens.
 //
 // The caller decides whether a change is saved. Save false keeps it on screen
 // in Office for a person to review; a later save makes it durable.
@@ -26,6 +28,8 @@ import (
 	"time"
 
 	"officeroutines/internal/officecli"
+	"officeroutines/internal/ooxml"
+	"officeroutines/internal/staging"
 )
 
 // OpenDocument is a document open in Office with its pane connected.
@@ -62,6 +66,12 @@ func noAlias(name string) error {
 
 // Opener opens a saved file in its Office app.
 type Opener func(ctx context.Context, path string) error
+
+// TaskPanes is a Live that names the add-in its panes come from, so a closed
+// file can be made to open with the pane.
+type TaskPanes interface {
+	TaskPane(ctx context.Context, path string) (ooxml.TaskPane, bool, error)
+}
 
 // Channels are the routes a request may take. Live and Open are nil where no
 // companion is configured or Office cannot be opened from here.
@@ -122,11 +132,13 @@ func Dispatch(ctx context.Context, channels Channels, request Request) (Result, 
 	if save || readOnly {
 		return Run(ctx, channels.OfficeCLI, path, request.Commands)
 	}
-	document, err := openWithPane(ctx, channels, path)
+	document, note, err := openWithPane(ctx, channels, path)
 	if err != nil {
 		return Result{}, err
 	}
-	return live(channels.Live.Office(ctx, document.Path, request.Commands, false, request.RunID))
+	result, err := live(channels.Live.Office(ctx, document.Path, request.Commands, false, request.RunID))
+	result.Note = strings.TrimSpace(note + " " + result.Note)
+	return result, err
 }
 
 // live marks a result, failed or not, as coming from the document open in Office.
@@ -167,18 +179,20 @@ func connected(ctx context.Context, channels Channels, path string) (OpenDocumen
 	return document, err == nil && ok
 }
 
-// openWithPane opens a closed file in Office and waits for its pane.
-func openWithPane(ctx context.Context, channels Channels, path string) (OpenDocument, error) {
+// openWithPane opens a closed file in Office and waits for its pane. The
+// note says what it changed in the file so that the pane opens with it.
+func openWithPane(ctx context.Context, channels Channels, path string) (OpenDocument, string, error) {
 	name := filepath.Base(path)
 	if channels.Live == nil || channels.Open == nil {
-		return OpenDocument{}, fmt.Errorf("keeping a change on screen needs Office and the OfficeRoutines companion on this computer; " +
+		return OpenDocument{}, "", fmt.Errorf("keeping a change on screen needs Office and the OfficeRoutines companion on this computer; " +
 			"start the MCP server with --excel and the companion connection file, or save the change instead")
 	}
 	if other, err := channels.Live.SameName(ctx, path); err == nil && other != "" {
-		return OpenDocument{}, fmt.Errorf("Office already has a file named %s open, from %s. Close it before opening this one", name, filepath.Dir(other))
+		return OpenDocument{}, "", fmt.Errorf("Office already has a file named %s open, from %s. Close it before opening this one", name, filepath.Dir(other))
 	}
+	note := addTaskPane(ctx, channels, path)
 	if err := channels.Open(ctx, path); err != nil {
-		return OpenDocument{}, fmt.Errorf("open %s in %s: %w", name, appName(path), err)
+		return OpenDocument{}, "", fmt.Errorf("open %s in %s: %w", name, appName(path), err)
 	}
 	timeout := channels.ConnectTimeout
 	if timeout <= 0 {
@@ -190,18 +204,49 @@ func openWithPane(ctx context.Context, channels Channels, path string) (OpenDocu
 	defer ticker.Stop()
 	for {
 		if document, ok := connected(wait, channels, path); ok {
-			return document, nil
+			return document, note, nil
 		}
 		select {
 		case <-wait.Done():
 			if errors.Is(ctx.Err(), context.Canceled) {
-				return OpenDocument{}, ctx.Err()
+				return OpenDocument{}, "", ctx.Err()
 			}
-			return OpenDocument{}, fmt.Errorf("opened %s in %s, but its OfficeRoutines pane did not connect within %s. "+
-				"Open the pane there, then try again", name, appName(path), timeout)
+			return OpenDocument{}, "", fmt.Errorf("opened %s in %s, but its OfficeRoutines pane did not connect within %s. "+
+				"Open the pane there, then try again%s", name, appName(path), timeout, strings.TrimSuffix(" ("+note+")", " ()"))
 		case <-ticker.C:
 		}
 	}
+}
+
+// addTaskPane gives a closed file the part that makes Office open the
+// OfficeRoutines pane with it, through a verified working copy, and says
+// what it did. A file it cannot change still opens; its pane then needs
+// opening by hand.
+func addTaskPane(ctx context.Context, channels Channels, path string) string {
+	source, ok := channels.Live.(TaskPanes)
+	if !ok {
+		return ""
+	}
+	pane, found, err := source.TaskPane(ctx, path)
+	if err != nil || !found {
+		return ""
+	}
+	if opens, err := ooxml.OpensTaskPane(path, pane); err == nil && opens {
+		return ""
+	}
+	added := false
+	err = staging.EditOfficeFile(ctx, path, func(working string) error {
+		var err error
+		added, err = ooxml.AddTaskPane(ctx, working, pane)
+		return err
+	})
+	if err != nil {
+		return fmt.Sprintf("OfficeRoutines could not set %s to open with its pane: %v.", filepath.Base(path), err)
+	}
+	if !added {
+		return ""
+	}
+	return fmt.Sprintf("%s now opens with the OfficeRoutines pane in %s.", filepath.Base(path), appName(path))
 }
 
 func appName(path string) string {

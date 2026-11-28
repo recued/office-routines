@@ -157,6 +157,8 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 				valid = message.BatchReceipt != nil
 			case "live-documents":
 				valid = message.LiveDocuments != nil
+			case "task-panes":
+				valid = message.TaskPanes != nil
 			default:
 				valid = message.Binding != ""
 			}

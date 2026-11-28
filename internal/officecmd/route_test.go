@@ -1,6 +1,8 @@
 package officecmd
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"officeroutines/internal/officecli"
+	"officeroutines/internal/ooxml"
 )
 
 // fakeLive is a companion: the documents whose panes are connected, and the
@@ -156,5 +159,101 @@ func TestSaveMakesAnOnScreenChangeDurable(t *testing.T) {
 	closed, err := SaveDocument(t.Context(), Channels{OfficeCLI: client, Live: &fakeLive{connected: map[string]bool{}}}, file)
 	if err != nil || !closed.Saved || closed.Note == "" {
 		t.Fatalf("saving a closed file = %+v, %v", closed, err)
+	}
+}
+
+// paneLive is a companion that names the add-in its panes come from.
+type paneLive struct {
+	*fakeLive
+	pane ooxml.TaskPane
+}
+
+func (p *paneLive) TaskPane(context.Context, string) (ooxml.TaskPane, bool, error) {
+	return p.pane, true, nil
+}
+
+func workbookPackage(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "Book.xlsx")
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	for name, content := range map[string]string{
+		"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`,
+		"_rels/.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+			`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+		"xl/workbook.xml": `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>`,
+	} {
+		part, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, buffer.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func TestAClosedFileOpensWithItsPaneOnceItNamesTheAddIn(t *testing.T) {
+	file := workbookPackage(t)
+	_, client := routeFixture(t)
+	pane := ooxml.TaskPane{ID: "68075990-492e-4ac7-b140-159a83833e57", Version: "0.1.0.0"}
+	live := &paneLive{fakeLive: &fakeLive{connected: map[string]bool{}}, pane: pane}
+	namedAtOpen := []bool{}
+	channels := Channels{OfficeCLI: client, Live: live, ConnectTimeout: 3 * time.Second,
+		Open: func(_ context.Context, path string) error {
+			opens, err := ooxml.OpensTaskPane(path, pane)
+			namedAtOpen = append(namedAtOpen, err == nil && opens)
+			go func() { time.Sleep(300 * time.Millisecond); live.connect(path) }()
+			return nil
+		}}
+	result, err := Dispatch(t.Context(), channels, Request{File: file, Commands: setCell, Save: &keep})
+	if err != nil || !result.Live || !strings.Contains(result.Note, "Book.xlsx now opens with the OfficeRoutines pane in Excel") {
+		t.Fatalf("first open = %+v, %v", result, err)
+	}
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.fakeLive.connected = map[string]bool{}
+	again, err := Dispatch(t.Context(), channels, Request{File: file, Commands: setCell, Save: &keep})
+	if err != nil || strings.Contains(again.Note, "now opens") {
+		t.Fatalf("second open = %+v, %v", again, err)
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("a file that already opens with the pane was rewritten")
+	}
+	if len(namedAtOpen) != 2 || !namedAtOpen[0] || !namedAtOpen[1] {
+		t.Fatalf("the file named the add-in when Office opened it: %v", namedAtOpen)
+	}
+	if client.Calls != 0 {
+		t.Fatal("opening with the pane wrote through OfficeCLI")
+	}
+}
+
+func TestAFileThatCannotNameTheAddInStillOpensAndSaysWhy(t *testing.T) {
+	file := workbookPackage(t)
+	if err := os.Chmod(file, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	_, client := routeFixture(t)
+	live := &paneLive{fakeLive: &fakeLive{connected: map[string]bool{}}, pane: ooxml.TaskPane{ID: "68075990-492e-4ac7-b140-159a83833e57", Version: "0.1.0.0"}}
+	opened := 0
+	channels := Channels{OfficeCLI: client, Live: live, ConnectTimeout: 3 * time.Second,
+		Open: func(_ context.Context, path string) error {
+			opened++
+			go func() { time.Sleep(300 * time.Millisecond); live.connect(path) }()
+			return nil
+		}}
+	result, err := Dispatch(t.Context(), channels, Request{File: file, Commands: setCell, Save: &keep})
+	if err != nil || opened != 1 || !strings.Contains(result.Note, "could not set Book.xlsx to open with its pane") {
+		t.Fatalf("a read-only file = %+v, %v (opened %d)", result, err, opened)
 	}
 }

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Read and change Excel, Word, and PowerPoint files with OfficeCLI's
+  commands over MCP: get, query, view, set, add, remove, move, batch,
+  create, help, and save. A file open in Office with its pane changes on
+  screen. A closed file changes through a locked, verified working copy.
+- `save: false` keeps a change on screen for review, and
+  `officeroutines_save` makes it durable. A closed file kept on screen
+  opens in Office with its pane, which OfficeRoutines first names in the
+  file.
+- A change named by `run_id` applies once, and
+  `officeroutines_read_batch_run` reports how it ended.
+- A live batch that fails partway is undone. Values and text are read back
+  before they count, and an undo restores only what still holds the
+  batch's change. Removed slides and shapes, and Word paragraphs, come
+  back from copies. Removing a slide or shape from an open presentation
+  needs PowerPointApi 1.8.
+
 ## 0.1.0-rc.19
 
 - Record workbook and named-text edits in the Office preview add-in, then
