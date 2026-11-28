@@ -803,6 +803,193 @@ func TestHermesIsSetUpThroughItsOwnCommand(t *testing.T) {
 	}
 }
 
+// fakeDSH stands in for dsh plugin, which runs pnpm in the profile: add
+// records a local folder relative to the profile, as pnpm does.
+type fakeDSH struct {
+	t       *testing.T
+	profile string
+	calls   [][]string
+}
+
+func (f *fakeDSH) run(_ context.Context, program string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, args)
+	if program != "/opt/homebrew/bin/dsh" || len(args) != 5 || !slices.Equal(args[:3], []string{"plugin", "--profile", "web"}) {
+		f.t.Fatalf("%s %q", program, args)
+	}
+	manifest := map[string]any{"name": "web", "dependencies": map[string]any{}}
+	if data, err := os.ReadFile(filepath.Join(f.profile, "package.json")); err == nil {
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	dependencies := manifest["dependencies"].(map[string]any)
+	switch args[3] {
+	case "add":
+		data, err := os.ReadFile(filepath.Join(args[4], "package.json"))
+		if err != nil {
+			return nil, err
+		}
+		var bundle struct{ Name string }
+		if err := json.Unmarshal(data, &bundle); err != nil {
+			return nil, err
+		}
+		relative, err := filepath.Rel(f.profile, args[4])
+		if err != nil {
+			return nil, err
+		}
+		dependencies[bundle.Name] = "link:" + filepath.ToSlash(relative)
+	case "remove":
+		if _, ok := dependencies[args[4]]; !ok {
+			return nil, errors.New("pnpm remove: " + args[4] + " is not a dependency")
+		}
+		delete(dependencies, args[4])
+	default:
+		f.t.Fatalf("dsh %q", args)
+	}
+	data, _ := json.Marshal(manifest)
+	if err := os.MkdirAll(f.profile, 0o755); err != nil {
+		return nil, err
+	}
+	return nil, os.WriteFile(filepath.Join(f.profile, "package.json"), data, 0o644)
+}
+
+func TestDSHGetsABundleThatStartsOfficeRoutines(t *testing.T) {
+	ctx := t.Context()
+	system := testSystem(t)
+	dsh := &fakeDSH{t: t, profile: filepath.Join(system.Home, ".dsh", "profiles", "web")}
+	system.LookPath = func(name string) (string, error) {
+		if name != "dsh" && name != "pnpm" {
+			return "", exec.ErrNotFound
+		}
+		return "/opt/homebrew/bin/" + name, nil
+	}
+	system.Run = dsh.run
+	folder := filepath.Join(system.ConfigDir, "OfficeRoutines", "dsh", "officeroutines")
+
+	result, err := Install(ctx, system, "dsh", ofrt)
+	if err != nil || !result.Changed || result.Config != filepath.Join(folder, "cordis.patch.yml") {
+		t.Fatalf("install = %+v, %v", result, err)
+	}
+	if want := [][]string{{"plugin", "--profile", "web", "add", folder}}; !slices.EqualFunc(dsh.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q", dsh.calls)
+	}
+	patch := `# Written by ofrt job mcp install dsh. Run it again after you move ofrt.
+- insert:
+    - id: officeroutines
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: officeroutines
+        transport: stdio
+        command: "/opt/homebrew/bin/ofrt"
+        args:
+          - "job"
+          - "mcp"
+          - "--excel"
+          - "/Users/owner/Library/Application Support/OfficeRoutines/connection-8765.json"
+        env:
+          "OFRT_OFFICECLI": "/opt/homebrew/bin/officecli"
+        failOnStartupError: true
+`
+	if got := string(read(t, filepath.Join(folder, "cordis.patch.yml"))); got != patch {
+		t.Fatalf("patch =\n%s", got)
+	}
+	var manifest struct {
+		Name    string
+		Private bool
+		Engines map[string]string
+		Exports map[string]string
+		DSH     struct{ Bundle struct{ Patch string } } `json:"dsh"`
+	}
+	if err := json.Unmarshal(read(t, filepath.Join(folder, "package.json")), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Name != dshPackage || !manifest.Private || manifest.Engines["dsh"] != dshVersions ||
+		manifest.Exports["./icon"] != "./icon.svg" || manifest.DSH.Bundle.Patch != "./cordis.patch.yml" {
+		t.Fatalf("package.json = %+v", manifest)
+	}
+	for _, name := range []string{"icon.svg", "locale/en.json", "locale/zh.json"} {
+		if len(read(t, filepath.Join(folder, name))) == 0 {
+			t.Fatalf("%s is empty", name)
+		}
+	}
+
+	dsh.calls = nil
+	if again, err := Install(ctx, system, "dsh", ofrt); err != nil || again.Changed || dsh.calls != nil {
+		t.Fatalf("second install = %+v, %v, %q", again, err, dsh.calls)
+	}
+	// An edited file is put back.
+	write(t, filepath.Join(folder, "cordis.patch.yml"), strings.ReplaceAll(patch, `"/opt/homebrew/bin/ofrt"`, `"/tmp/other"`))
+	if result, err := Install(ctx, system, "dsh", ofrt); err != nil || !result.Changed || dsh.calls != nil ||
+		string(read(t, filepath.Join(folder, "cordis.patch.yml"))) != patch {
+		t.Fatalf("install over an edited patch = %+v, %v, %q", result, err, dsh.calls)
+	}
+
+	// DSH links the folder, so a moved ofrt only rewrites it.
+	moved := ofrt
+	moved.Command = "/Applications/OfficeRoutines.app/Contents/MacOS/ofrt"
+	if result, err := Install(ctx, system, "dsh", moved); err != nil || !result.Changed || dsh.calls != nil ||
+		!strings.Contains(string(read(t, filepath.Join(folder, "cordis.patch.yml"))), `command: "/Applications/OfficeRoutines.app/Contents/MacOS/ofrt"`) {
+		t.Fatalf("install of a moved ofrt = %+v, %v, %q", result, err, dsh.calls)
+	}
+
+	// A folder deleted under DSH is reported, and an install repairs it.
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range List(ctx, system) {
+		if status.App == "dsh" && (!status.Installed || !strings.Contains(status.Problem, "setup is out of date")) {
+			t.Fatalf("dsh after its folder was deleted = %+v", status)
+		}
+	}
+	if result, err := Install(ctx, system, "dsh", ofrt); err != nil || !result.Changed || dsh.calls != nil {
+		t.Fatalf("repair = %+v, %v, %q", result, err, dsh.calls)
+	}
+
+	if result, err := Uninstall(ctx, system, "dsh"); err != nil || !result.Changed ||
+		!slices.EqualFunc(dsh.calls, [][]string{{"plugin", "--profile", "web", "remove", dshPackage}}, slices.Equal) {
+		t.Fatalf("uninstall = %+v, %v, %q", result, err, dsh.calls)
+	}
+	if _, err := os.Stat(filepath.Dir(folder)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the bundle folder stayed: %v", err)
+	}
+	if result, err := Uninstall(ctx, system, "dsh"); err != nil || result.Changed {
+		t.Fatalf("second uninstall = %+v, %v", result, err)
+	}
+
+	// Another package under the name is not replaced or removed.
+	write(t, filepath.Join(dsh.profile, "package.json"), `{"dependencies": {"@local/officeroutines": "link:../../../elsewhere"}}`)
+	if _, err := Install(ctx, system, "dsh", ofrt); err == nil || !strings.Contains(err.Error(), "from link:../../../elsewhere") {
+		t.Fatalf("install over another package = %v", err)
+	}
+	if _, err := Uninstall(ctx, system, "dsh"); err == nil || !strings.Contains(err.Error(), "so it stays") {
+		t.Fatalf("uninstall of another package = %v", err)
+	}
+	os.Remove(filepath.Join(dsh.profile, "package.json"))
+
+	system.LookPath = func(name string) (string, error) {
+		if name == "dsh" {
+			return "/opt/homebrew/bin/dsh", nil
+		}
+		return "", exec.ErrNotFound
+	}
+	if _, err := Install(ctx, system, "dsh", ofrt); err == nil || !strings.Contains(err.Error(), "pnpm") {
+		t.Fatalf("install without pnpm = %v", err)
+	}
+	system.Getenv = func(name string) string {
+		if name == "DSH_HOME" {
+			return filepath.Join(system.Home, "dsh-home")
+		}
+		return ""
+	}
+	if _, store, err := open(ctx, system, "deepseek-harness"); err != nil || store.(dshCLI).profile != filepath.Join(system.Home, "dsh-home", "profiles", "web") {
+		t.Fatalf("with DSH_HOME: %v", err)
+	}
+	system.LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	if _, err := Install(ctx, system, "dsh", ofrt); !NotSetUp(err) {
+		t.Fatalf("without dsh: %v", err)
+	}
+}
+
 func TestListReportsEveryApp(t *testing.T) {
 	ctx := t.Context()
 	system := testSystem(t)

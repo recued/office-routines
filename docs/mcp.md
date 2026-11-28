@@ -49,6 +49,7 @@ ofrt job mcp install opencode        # OpenCode
 ofrt job mcp install lms             # LM Studio
 ofrt job mcp install openclaw        # OpenClaw
 ofrt job mcp install hermes          # Hermes Agent
+ofrt job mcp install dsh             # DSH (DeepSeek Harness)
 ```
 
 Then restart the app, or start a new session, to load it. In OpenClaw,
@@ -69,6 +70,14 @@ app's name to remove it.
   commands. The other apps keep a JSON file, which is changed in place:
   their other settings and servers stay as they are. A file with comments
   is left alone, and the command prints the entry to add yourself.
+- DSH gets a plugin bundle, which OfficeRoutines writes to an
+  `OfficeRoutines/dsh/officeroutines` folder in your user configuration
+  folder (`~/Library/Application Support` on a Mac) and adds to DSH's `web`
+  profile with `dsh plugin`, which needs pnpm. DSH links the folder instead
+  of copying it, so leave it in place: running the install again rewrites
+  it. The bundle asks for DSH 0.2.2-rc.5 or a later 0.2 release, and shows
+  in DSH's **Plugins** page as OfficeRoutines, described in English and
+  Chinese.
 - Hermes Agent needs version 0.20.4 or later. An older one, such as the
   0.19.0 release on PyPI, keeps the entry as text it cannot start, so the
   install takes it out again and prints the entry to add to `config.yaml`

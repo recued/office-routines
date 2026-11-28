@@ -108,6 +108,8 @@ var Apps = []App{
 		Next: "Start a new Codex session to load the change.", store: codexStore},
 	{Key: "cursor", Name: "Cursor",
 		Next: "Restart Cursor to load the change.", store: cursorStore},
+	{Key: "dsh", Name: "DSH", Aliases: []string{"deepseek-harness"},
+		Next: "Restart DSH to load the change.", store: dshStore},
 	{Key: "hermes", Name: "Hermes Agent", Aliases: []string{"hermes-agent"},
 		Next:  "Run /reload-mcp in a Hermes chat, or start a new one, to load the change.",
 		Check: "hermes mcp test " + Name, store: hermesStore},
@@ -264,7 +266,9 @@ func List(ctx context.Context, system System) []Status {
 		default:
 			status.Installed = true
 			status.Server = &current.server
-			if _, err := os.Stat(current.server.Command); err != nil {
+			if current.server.Command == "" {
+				status.Problem = "its setup is out of date. Run ofrt job mcp install " + app.Key + " again"
+			} else if _, err := os.Stat(current.server.Command); err != nil {
 				status.Problem = "the ofrt it starts is missing: " + current.server.Command
 			}
 		}

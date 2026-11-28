@@ -14,9 +14,9 @@
   A document open with its pane is copied as it is on screen. A copy
   never replaces an existing file.
 - `ofrt job mcp install` adds OfficeRoutines to Claude Code, Claude
-  Desktop, Codex, Cursor, VS Code, OpenCode, LM Studio, OpenClaw, or Hermes
-  Agent, with the companion's connection file when it runs. `list` and
-  `uninstall` go with it.
+  Desktop, Codex, Cursor, VS Code, OpenCode, LM Studio, OpenClaw, Hermes
+  Agent, or DSH (DeepSeek Harness), with the companion's connection file
+  when it runs. DSH gets a plugin bundle. `list` and `uninstall` go with it.
 - MCP clients built on the TypeScript SDK, such as OpenClaw, now list the
   tools. Before, they refused the whole list because two output fields had
   a bare `true` schema.
