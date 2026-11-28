@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xsi:type="TaskPaneApp">
+    <Id>6f91b815-ade6-44e1-a036-f742d5bc287e</Id>
+    <Version>0.1.0.0</Version>
+    <ProviderName>OfficeRoutines</ProviderName>
+    <DefaultLocale>en-US</DefaultLocale>
+    <DisplayName DefaultValue="OfficeRoutines MCP Test" />
+    <Description DefaultValue="Run OfficeRoutines jobs against named tables in this Excel workbook." />
+    <Hosts>
+        <Host Name="Workbook" />
+    </Hosts>
+    <Requirements>
+        <Sets DefaultMinVersion="1.9">
+            <Set Name="ExcelApi" />
+        </Sets>
+    </Requirements>
+    <DefaultSettings>
+        <SourceLocation DefaultValue="http://localhost:8876/pane.html" />
+    </DefaultSettings>
+    <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>

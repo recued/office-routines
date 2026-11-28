@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xsi:type="TaskPaneApp">
+    <Id>e67af650-a48b-47b3-95e9-38396147f4eb</Id>
+    <Version>0.1.0.0</Version>
+    <ProviderName>OfficeRoutines</ProviderName>
+    <DefaultLocale>en-US</DefaultLocale>
+    <DisplayName DefaultValue="OfficeRoutines MCP Test" />
+    <Description DefaultValue="Fill Word templates and replay named text edits." />
+    <Hosts><Host Name="Document" /></Hosts>
+    <Requirements><Sets DefaultMinVersion="1.5"><Set Name="WordApi" /></Sets></Requirements>
+    <DefaultSettings><SourceLocation DefaultValue="http://localhost:8876/pane.html" /></DefaultSettings>
+    <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>
