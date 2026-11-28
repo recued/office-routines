@@ -26,6 +26,8 @@ type Client struct {
 	err  error
 	info connection
 	http *http.Client
+	// stream carries exports, which outlast the usual request timeout.
+	stream *http.Client
 }
 
 // NewClient reads the connection file on the first live operation of a job.
@@ -75,6 +77,8 @@ func (c *Client) configure() error {
 		Transport: transport, Timeout: 2 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	// An export streams for as long as Office takes to hand the file over.
+	c.stream = &http.Client{Transport: transport, Timeout: exportTimeout + time.Minute, CheckRedirect: c.http.CheckRedirect}
 	return nil
 }
 
@@ -108,6 +112,20 @@ func (c *Client) ForgetExcel(ctx context.Context) (string, error) {
 }
 
 func (c *Client) call(ctx context.Context, op string, args any, receive func(data.LiveBatch) error) (frame, error) {
+	if receive == nil {
+		return c.exchange(ctx, op, args, nil)
+	}
+	return c.exchange(ctx, op, args, func(message frame) error {
+		if message.Type != "batch" || message.Batch == nil {
+			return fmt.Errorf("unexpected %s frame from the companion", message.Type)
+		}
+		return receive(*message.Batch)
+	})
+}
+
+// exchange posts one request and reads the companion's frames: each streamed
+// batch or export frame goes to stream, and the reply is the done frame.
+func (c *Client) exchange(ctx context.Context, op string, args any, stream func(frame) error) (frame, error) {
 	patch, writing := args.(data.LivePatch)
 	writing = writing && !patch.Preview
 	if text, ok := args.(textRequest); ok {
@@ -130,7 +148,11 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 	}
 	req.Header.Set("Authorization", "Bearer "+c.info.Token)
 	req.Header.Set("Content-Type", "application/json")
-	response, err := c.http.Do(req)
+	client := c.http
+	if op == "office-export" {
+		client = c.stream
+	}
+	response, err := client.Do(req)
 	if err != nil {
 		if writing {
 			return frame{}, unconfirmedReply(err)
@@ -159,15 +181,17 @@ func (c *Client) call(ctx context.Context, op string, args any, receive func(dat
 				valid = message.LiveDocuments != nil
 			case "task-panes":
 				valid = message.TaskPanes != nil
+			case "office-export":
+				valid = message.Export != nil
 			default:
 				valid = message.Binding != ""
 			}
 			if response.StatusCode == http.StatusOK && valid {
 				return message, nil
 			}
-		case "batch":
-			if receive != nil && message.Batch != nil && response.StatusCode == http.StatusOK {
-				if err := receive(*message.Batch); err != nil {
+		case "batch", "export":
+			if stream != nil && response.StatusCode == http.StatusOK {
+				if err := stream(message); err != nil {
 					return frame{}, err
 				}
 				continue

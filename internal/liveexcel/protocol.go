@@ -62,4 +62,10 @@ type frame struct {
 	BatchReceipt  *documentbatch.Receipt        `json:"batch_receipt,omitempty"`
 	LiveDocuments *[]LiveDocument               `json:"live_documents,omitempty"`
 	TaskPanes     *map[ooxml.App]ooxml.TaskPane `json:"task_panes,omitempty"`
+	// An export frame is one slice of a document file: its place, the number
+	// of slices, and the bytes. The export's done frame sums them.
+	SliceIndex int            `json:"slice_index,omitempty"`
+	SliceCount int            `json:"slice_count,omitempty"`
+	Data       []byte         `json:"data,omitempty"`
+	Export     *exportSummary `json:"export,omitempty"`
 }

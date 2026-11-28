@@ -229,7 +229,8 @@ that names are unique.
 
 Agents can read and change Excel, Word, and PowerPoint files with
 OfficeCLI's commands. Each call names one file by its full path. Changes
-go into that file. To work on a copy, copy the file and name the copy.
+go into that file. To work on a copy, make one with `officeroutines_copy`
+and name the copy.
 
 Office opens one file of a given name at a time, so a file is either
 open in Office or closed:
@@ -350,6 +351,7 @@ Known limits in an open document:
 | `officeroutines_create` | Create a new, empty `.xlsx`, `.docx`, or `.pptx` file. |
 | `officeroutines_help` | List the commands and the open documents, a format's element types, or one element's paths, operations, and properties. |
 | `officeroutines_save` | Save a file open in Office, making changes on screen durable. |
+| `officeroutines_copy` | Copy a file to a new path, or make a PDF of it there. |
 | `officeroutines_read_batch_run` | Look up how a change ended by its `run_id`. |
 
 Each property has a `name` and one value field. Use `value` for text,
@@ -366,6 +368,27 @@ other values.
   ]
 }
 ```
+
+### Copy a file or make a PDF
+
+`officeroutines_copy` takes `file` and `to`, the full path of a new file.
+A `to` with the file's own extension makes a copy, and `.pdf` makes a
+PDF. A copy never replaces an existing file, and `to` must be in an
+allowed folder.
+
+- **Open in Office with its OfficeRoutines pane.** The copy is what
+  Office shows, including changes that are not saved yet. The document
+  stays open, still named by its own path.
+- **Closed.** The copy is the saved file. Only Office makes a PDF, so a
+  PDF of a closed file opens it in Office with its pane first, and it
+  stays open.
+- **Open without its pane.** The copy is the saved file, without the
+  changes made in Office since it was saved, and the result says so. A
+  PDF needs the pane.
+
+OfficeRoutines writes the copy beside its new path and checks it before
+it counts: a saved copy has the original's bytes, a document copy opens
+as its kind of Office file, and a PDF starts and ends as a PDF does.
 
 ### Recover an outcome
 

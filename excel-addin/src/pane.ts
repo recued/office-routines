@@ -4,6 +4,7 @@ import { WorkbookJobsPane, type WorkbookRequest } from './workbook-jobs.js';
 import { DocumentPane, type DocumentRecipeRequest } from './document-pane.js';
 import { applyLiveText, type LiveTextRequest, type OfficeApp } from './document-text.js';
 import { applyOfficeCommands, commitOfficeCommands, saveOfficeDocument, undoOfficeCommands, type OfficeCommand } from './office-commands.js';
+import { base64, exportOfficeDocument, type ExportFormat } from './office-export.js';
 
 type Connection = { code: string } | { enrollment: string };
 interface Link { socket: WebSocket; binding: string; base: number; document: string; workbook: string; pendingAlias?: string; picker?: boolean; workbookJobs?: boolean; desktopApp?: boolean }
@@ -13,7 +14,8 @@ type Command = { id: string } & ({ type: 'snapshot'; tables: string[] } | { type
     { type: 'office'; office: { commands: OfficeCommand[] } } |
     { type: 'office-undo'; office: { undo: { kind: string }[] } } |
     { type: 'office-commit'; office: { commit: { kind: string }[] } } |
-    { type: 'office-save' });
+    { type: 'office-save' } |
+    { type: 'office-export'; office: { format: ExportFormat } });
 
 const form = document.querySelector<HTMLFormElement>('#connection')!;
 const code = document.querySelector<HTMLInputElement>('#pair-code')!;
@@ -486,6 +488,11 @@ async function execute(current: Link, command: Command) {
         } else if (command.type === 'office-save') {
             await saveOfficeDocument(officeApp);
             await send(socket, JSON.stringify({ type: 'done', id }));
+        } else if (command.type === 'office-export') {
+            // Each slice is its own frame: 512 KiB of bytes is about 700 KB of base64.
+            const office = await exportOfficeDocument(command.office.format, 512 * 1024, (slice, index, count) =>
+                send(socket, JSON.stringify({ type: 'export', id, slice_index: index, slice_count: count, data: base64(slice) })));
+            await send(socket, JSON.stringify({ type: 'done', id, export: office }));
         } else if (command.type === 'document-text' && officeApp !== 'excel') {
             if (!command.text.preview && documentPane?.recording) throw new Error('Finish or cancel the current recording before writing.');
             const text = await applyLiveText(officeApp, command.text, checkWorkbook, frameLimit - 1024);

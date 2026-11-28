@@ -35,8 +35,10 @@ trusted = imported(Ax, 'AXIsProcessTrusted', C.c_bool)
 utf8 = 0x08000100
 root = Path(__file__).resolve().parent
 spec = json.loads((root / 'test-spec.json').read_text())
-# --plain names the fixtures without task panes, which the auto-open check opens.
-targets = spec.get('plain', {}) if '--plain' in sys.argv else spec
+# --plain names the fixtures without task panes, which the auto-open check
+# opens, and --copy the closed file the copy check makes a PDF of.
+group = next((name[2:] for name in sys.argv[2:] if name.startswith('--')), None)
+targets = spec.get(group, {}) if group else spec
 
 
 def ss(text):

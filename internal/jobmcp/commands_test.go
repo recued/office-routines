@@ -345,3 +345,33 @@ func mustJSON(t *testing.T, value any) string {
 	}
 	return string(encoded)
 }
+
+func TestACopyStaysInTheAllowedFoldersAndKeepsTheSavedFile(t *testing.T) {
+	ctx := t.Context()
+	root, outside := t.TempDir(), t.TempDir()
+	session := commandSession(t, ctx, root)
+	book := filepath.Join(root, "book.xlsx")
+	mustCall(t, ctx, session, createTool, map[string]any{"file": book})
+	mustCall(t, ctx, session, setTool, map[string]any{"file": book, "path": "/Sheet1/A1",
+		"props": []any{map[string]any{"name": "value", "value": "Copied"}}})
+	copied := filepath.Join(root, "copy.xlsx")
+	result := mustJSON(t, mustCall(t, ctx, session, copyTool, map[string]any{"file": book, "to": copied}))
+	if !strings.Contains(result, `"format":"document"`) || strings.Contains(result, `"live":true`) {
+		t.Fatalf("copy = %s", result)
+	}
+	if found := cells(mustCall(t, ctx, session, getTool, map[string]any{"file": copied, "path": "/Sheet1/A1"})); found["/Sheet1/A1"][0] != "Copied" {
+		t.Fatalf("the copy reads %v", found)
+	}
+	for name, arguments := range map[string]map[string]any{
+		"outside the allowed folders": {"file": book, "to": filepath.Join(outside, "copy.xlsx")},
+		"over an existing file":       {"file": book, "to": copied},
+		"a PDF with no Office":        {"file": book, "to": filepath.Join(root, "book.pdf")},
+	} {
+		if _, failure := callCommand(t, ctx, session, copyTool, arguments); failure == "" {
+			t.Errorf("%s: copied", name)
+		}
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatal("a refused copy wrote outside the allowed folders")
+	}
+}

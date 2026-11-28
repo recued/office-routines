@@ -46,6 +46,8 @@ type officeFrame struct {
 	Commands []officecmd.Command `json:"commands,omitempty"`
 	Undo     []json.RawMessage   `json:"undo,omitempty"`
 	Commit   []json.RawMessage   `json:"commit,omitempty"`
+	// Format is what an export hands over: the document, or a PDF of it.
+	Format string `json:"format,omitempty"`
 }
 
 // officeReply is the pane's report on an office frame. Undo has one entry for

@@ -68,7 +68,7 @@ type snapshotRequest struct {
 }
 
 var assetFiles = []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js",
-	"document-pane.js", "document-text.js", "office-commands.js"}
+	"document-pane.js", "document-text.js", "office-commands.js", "office-export.js"}
 
 func serveTransport(options ServeOptions) (string, *tls.Config, string, error) {
 	scheme := options.Transport
@@ -293,6 +293,7 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/office-run", s.officeRun)
 	mux.HandleFunc("POST /v1/live-documents", s.liveDocuments)
 	mux.HandleFunc("POST /v1/task-panes", s.taskPanes)
+	mux.HandleFunc("POST /v1/office-export", s.officeExport)
 	mux.HandleFunc("POST /v1/pairing-code", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(frame{Type: "done", PairingCode: s.workbooks.pairingCode()})
 	})

@@ -27,6 +27,8 @@ import (
 const (
 	maxWorkbooks     = 8
 	operationTimeout = 90 * time.Second
+	// A large deck can take Office minutes to render as a PDF.
+	exportTimeout = 10 * time.Minute
 )
 
 var (
@@ -408,7 +410,11 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 		return frame{}, fmt.Errorf("live workbook %q changed or reconnected during the job; start a fresh job", workbook)
 	}
 	// The socket lifetime is independent of the downstream HTTP request.
-	deadline, cancel := context.WithTimeout(h.ctx, operationTimeout)
+	timeout := operationTimeout
+	if request.Type == "office-export" {
+		timeout = exportTimeout
+	}
+	deadline, cancel := context.WithTimeout(h.ctx, timeout)
 	defer cancel()
 	request.ID = rand.Text()
 	pending := &exchange{id: request.ID, frames: make(chan frame, 1), done: make(chan struct{})}
@@ -445,6 +451,16 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 						streamErr = ctx.Err()
 					}
 					if streamErr == nil {
+						streamErr = batch(message)
+					}
+				}
+			case "export":
+				if request.Type != "office-export" || batch == nil {
+					_ = p.conn.CloseNow()
+					return frame{}, lostReply(workbook, write, errors.New("unexpected Office response"))
+				}
+				if streamErr == nil {
+					if streamErr = ctx.Err(); streamErr == nil {
 						streamErr = batch(message)
 					}
 				}

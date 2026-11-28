@@ -10,6 +10,9 @@
   `officeroutines_save` makes it durable. A closed file kept on screen
   opens in Office with its pane, which OfficeRoutines first names in the
   file.
+- `officeroutines_copy` copies a file to a new path, or makes a PDF of it.
+  A document open with its pane is copied as it is on screen. A copy
+  never replaces an existing file.
 - A change named by `run_id` applies once, and
   `officeroutines_read_batch_run` reports how it ended.
 - A live batch that fails partway is undone. Values and text are read back

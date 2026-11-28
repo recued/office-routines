@@ -95,7 +95,8 @@ def pair():
 
 def checks():
     failed = False
-    for script, args in (('native_driver.py', ['excel']), ('native_snapshots.py', []), ('native_autoopen.py', [])):
+    for script, args in (('native_driver.py', ['excel']), ('native_snapshots.py', []), ('native_autoopen.py', []),
+                         ('native_copy.py', [])):
         failed |= subprocess.run([python, script, *args], cwd=root, env=env).returncode != 0
     receipts = sorted(root.glob('*-receipt.json'))
     results = [check for receipt in receipts for check in json.loads(receipt.read_text()).get('checks', [])]
@@ -108,6 +109,7 @@ def checks():
 def cleanup():
     subprocess.run([python, 'native_ui.py', 'close', *apps], cwd=root)
     subprocess.run([python, 'native_ui.py', 'close', *apps, '--plain'], cwd=root)
+    subprocess.run([python, 'native_ui.py', 'close', *apps, '--copy'], cwd=root)
     time.sleep(3)
     marker = root / 'was-running.json'
     before = set(json.loads(marker.read_text())) if marker.exists() else set(apps)

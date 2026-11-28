@@ -40,6 +40,7 @@ checks passed.
 | `native_driver.py excel` | The pane is listed and reads unsaved values. A failed batch rolls back. Saves persist. A repeated run ID returns its receipt. |
 | `native_snapshots.py` | PowerPoint fill rollback, and a removed picture and slide coming back from copies. Undo steps still find a restored slide. Word paragraph edits and removals come back with their runs. Each document is saved before and after, and an independent OOXML reader (`ooxml_read.py`) compares the two saves. |
 | `native_autoopen.py` | A closed Word document and deck without task pane parts open with their pane when a change is kept on screen. |
+| `native_copy.py` | In each app, a copy of the open document holds the unsaved change and the saved file does not. A PDF comes from Office. A closed file copies byte for byte, and opens with its pane for a PDF. |
 
 `remote.py` runs each step on the host (`setup`, `open`, `pair`, `checks`,
 `cleanup`), and `stage.py` builds the folder it runs from. `native_ui.py`

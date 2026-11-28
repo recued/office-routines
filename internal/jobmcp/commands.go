@@ -27,6 +27,7 @@ const (
 	createTool = "officeroutines_create"
 	helpTool   = "officeroutines_help"
 	saveTool   = "officeroutines_save"
+	copyTool   = "officeroutines_copy"
 	runTool    = "officeroutines_read_batch_run"
 )
 
@@ -101,6 +102,11 @@ type createRequest struct {
 
 type saveRequest struct {
 	File string `json:"file" jsonschema:"Full path of a .xlsx, .docx, or .pptx file open in Office, or its alias"`
+}
+
+type copyRequest struct {
+	File string `json:"file" jsonschema:"Full path of the .xlsx, .docx, or .pptx file to copy, or the alias of a document open in Office with its OfficeRoutines pane"`
+	To   string `json:"to" jsonschema:"Full path of the new file: the file's own extension for a copy, or .pdf for a PDF. It must not exist yet"`
 }
 
 type runRequest struct {
@@ -359,6 +365,28 @@ func addCommandTools(server *mcp.Server, scope *filescope.Scope, active chan str
 			return nil, commandResult{}, err
 		}
 		return nil, commandResult{File: result.File, Saved: result.Saved, Live: result.Live, Note: result.Note}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name: copyTool,
+		Description: "Copy an Excel, Word, or PowerPoint file to a new path, or make a PDF of it there. A file open in Office with its " +
+			"OfficeRoutines pane is copied as it is on screen, with changes not saved yet, and stays open as it was. A closed file " +
+			"is copied as saved; a PDF of a closed file opens it in Office first. The new path ends in the file's own extension, " +
+			"or .pdf for a PDF, and a copy never replaces an existing file.",
+		InputSchema: commandSchema[copyRequest](),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, request copyRequest) (*mcp.CallToolResult, officecmd.CopyResult, error) {
+		select {
+		case active <- struct{}{}:
+			defer func() { <-active }()
+		case <-ctx.Done():
+			return nil, officecmd.CopyResult{}, ctx.Err()
+		}
+		routes, done := channels()
+		defer done()
+		result, err := officecmd.CopyDocument(scope.Context(ctx), routes, request.File, request.To)
+		if err != nil {
+			return nil, officecmd.CopyResult{}, err
+		}
+		return nil, result, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name: runTool,
