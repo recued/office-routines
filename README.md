@@ -61,6 +61,12 @@ also reach documents open in Office. To limit saved-file access, add
 `--allow-folder` once per directory.
 [MCP setup](docs/mcp.md#connect-to-another-local-mcp-client)
 
+Claude Desktop can also install OfficeRoutines from a release's MCP Bundle:
+open the `.mcpb` file for your computer and choose the one folder the agent
+may use. A bundle works with saved files, not documents open in Office.
+OfficeRoutines is in the official MCP Registry as `com.recued/office-routines`.
+[MCP Bundles](mcpb/README.md)
+
 For Recued, add OfficeRoutines in **Settings → Connections**. For an agent
 on another computer, start the HTTPS listener.
 [Connect to Recued](docs/mcp.md#connect-to-recued) · [Remote MCP](#remote-mcp)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- MCP Bundles (`.mcpb`) for Apple Silicon Macs, x64 Windows, and x64 Linux
+  install OfficeRoutines in Claude Desktop in one step, with saved files
+  limited to a folder you choose. `scripts/build-mcpb.py` builds them from a
+  release, and OfficeRoutines is in the official MCP Registry as
+  `com.recued/office-routines`.
 - DSH (DeepSeek Harness) users can add OfficeRoutines from npm:
   `dsh plugin --profile web add @recued/dsh-officeroutines`. The plugin
   finds `ofrt` on PATH or where its installers put it, and the Office
