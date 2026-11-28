@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-rc.20
 
 - Read and change Excel, Word, and PowerPoint files with OfficeCLI's
   commands over MCP: get, query, view, set, add, remove, move, batch,
