@@ -33,6 +33,12 @@ func TestOpenDocumentsAreListedAndNamedByAlias(t *testing.T) {
 	if _, older := service.hello(t, ctx, map[string]any{"protocol": 1, "document": report, "enrollment": ready.Enrollment}); older.Type != "ready" {
 		t.Fatalf("Excel pane registration = %s, %s", older.Type, older.Message)
 	}
+	// A PowerPoint that copies slides can undo a removal, so its listing has no note refusing them.
+	deck := filepath.Join(root, "Deck.pptx")
+	if _, slides := service.hello(t, ctx, map[string]any{"protocol": 1, "app": "powerpoint", "document": deck,
+		"enrollment": ready.Enrollment, "office_commands": true, "slide_copies": true}); slides.Type != "ready" {
+		t.Fatalf("PowerPoint pane registration = %s, %s", slides.Type, slides.Message)
+	}
 
 	library, err := recipes.Open(filepath.Join(root, "mcp-recipes"))
 	if err != nil {
@@ -73,12 +79,16 @@ func TestOpenDocumentsAreListedAndNamedByAlias(t *testing.T) {
 	var help struct {
 		Documents []liveexcel.LiveDocument `json:"documents"`
 	}
-	if err := json.Unmarshal([]byte(body), &help); err != nil || result.IsError || len(help.Documents) != 2 {
+	if err := json.Unmarshal([]byte(body), &help); err != nil || result.IsError || len(help.Documents) != 3 {
 		t.Fatalf("help = %s, %v", body, err)
 	}
-	words, book := help.Documents[0], help.Documents[1]
-	if words.App != "word" {
-		words, book = book, words
+	byApp := map[string]liveexcel.LiveDocument{}
+	for _, document := range help.Documents {
+		byApp[string(document.App)] = document
+	}
+	words, book, slides := byApp["word"], byApp["excel"], byApp["powerpoint"]
+	if !slices.Contains(slides.Commands, "remove") || strings.Contains(slides.Note, "PowerPointApi 1.8") {
+		t.Fatalf("the PowerPoint document's listing = %+v", slides)
 	}
 	if words.Alias != "letter" || words.App != "word" || !slices.Contains(words.Commands, "set") ||
 		!slices.Contains(words.Properties, "text") || !slices.Contains(words.Paths, "/fields/Customer%20Name") {

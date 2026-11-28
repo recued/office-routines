@@ -82,6 +82,10 @@ func (p *peer) describe() LiveDocument {
 		doc.Selectors = []string{"slide", "shape", "shape[name=Title]"}
 		doc.Properties = []string{"text", "left", "top", "width", "height", "fill"}
 		doc.Note = "/fields/<name> names a uniquely named shape with text."
+		if !p.slideCopies {
+			doc.Note += " Removing a slide or a shape needs PowerPointApi 1.8 (PowerPoint 16.96 or later on a Mac, 2504 or later on Windows)," +
+				" so this PowerPoint refuses it. Close the presentation to remove one from the saved file."
+		}
 	}
 	return doc
 }

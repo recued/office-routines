@@ -284,8 +284,23 @@ the document.
 a uniquely named PowerPoint shape. Views are `text` and `outline`. Word
 changes need Track Changes off. A workbook open read-only in Excel
 refuses changes. Excel with ExcelApi 1.16 keeps text that looks like a
-number as text. For other elements, close the file and change the
-saved file.
+number as text. A PowerPoint shape's `fill` is a colour such as
+`#26C485`, `26C485`, or `red`, or `none`, and `officeroutines_get`
+reads it back. An undo can restore only no fill or a solid colour, so a
+shape with a gradient, pattern, or picture fill refuses a fill change,
+and a theme colour such as `accent1` needs the file closed. For other
+elements, close the file and change the saved file.
+
+Some undos restore from a copy. Removing a slide or a shape from an
+open presentation needs PowerPointApi 1.8 (PowerPoint 16.96 or later
+on a Mac, 2504 or later on Windows). The pane copies the whole slide
+first, and an undo puts that copy back in its place. Before doing so,
+the undo checks that each shape's name, text, position, and size are
+still as the removal left them. A formatting change someone made on
+that slide in the meantime is replaced. An undone change to a Word
+paragraph's text or style, or an undone removal, restores the paragraph
+from a copy taken first, with its runs and formatting. Each copy stays
+in the pane and is dropped when its transaction ends.
 
 ### Tools
 

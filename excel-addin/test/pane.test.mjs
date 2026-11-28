@@ -42,7 +42,7 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
         },
     };
 
-    async function loadPane(name, file) {
+    async function loadPane(name, file, { host = 'Excel', isSetSupported = () => true } = {}) {
         const elements = new Map();
         globalThis.document = {
             querySelector(selector) {
@@ -61,19 +61,19 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
         };
         let ready;
         globalThis.Office = {
-            HostType: { Excel: 'Excel' },
+            HostType: { Excel: 'Excel', Word: 'Word', PowerPoint: 'PowerPoint' },
             AsyncResultStatus: { Succeeded: 'succeeded' },
             context: {
                 document: {
                     url: file.url,
                     getFilePropertiesAsync(callback) { callback({ status: 'succeeded', value: { url: file.url } }); },
                 },
-                requirements: { isSetSupported: () => true },
+                requirements: { isSetSupported },
             },
             onReady: (handler) => { ready = handler; },
         };
         await import(`../dist/pane.js?${name}`);
-        await ready({ host: 'Excel' });
+        await ready({ host });
         return elements;
     }
 
@@ -143,4 +143,14 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     assert.equal(restored.readyState, 3);
     await pending.shift()();
     assert.deepEqual(sockets.at(-1).hello(), { protocol: 1, document: file.url, workbook: '', enrollment: 'saved-credential', ...documentTools });
+
+    // A PowerPoint pane says whether it can copy a slide, which undoing a removal needs.
+    for (const copies of [true, false]) {
+        const deck = { url: `file:///tmp/deck-${copies}.pptx` };
+        await loadPane(`deck-${copies}`, deck, {
+            host: 'PowerPoint', isSetSupported: (set, version) => copies || !(set === 'PowerPointApi' && version === '1.8'),
+        });
+        assert.deepEqual(sockets.at(-1).hello(), { protocol: 1, document: deck.url, workbook: '', enrollment: 'saved-credential',
+            office_commands: true, cell_values: false, slide_copies: copies, app: 'powerpoint' });
+    }
 });

@@ -39,6 +39,38 @@ class AppliedError extends LiveCommandError {
     }
 }
 
+// Copies an undo restores from: a slide or a paragraph as Office exported it.
+// They stay in the pane, since one can outgrow a companion frame, and an undo
+// step carries only the key. The undo that uses a copy, or the commit of its
+// transaction, drops it. The prefix keeps a key from an earlier load of the
+// pane from naming a copy this one made.
+const snapshots = new Map<string, string>();
+const snapshotPrefix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+let snapshotCount = 0;
+
+function keepSnapshot(data: string): string {
+    const key = `${snapshotPrefix}-${++snapshotCount}`;
+    snapshots.set(key, data);
+    return key;
+}
+
+function snapshot(key: unknown): string {
+    const data = snapshots.get(String(key));
+    if (data === undefined) {
+        throw new LiveCommandError('The copy kept to undo this change is gone, so the change was left as it is. The pane may have been reloaded.');
+    }
+    return data;
+}
+
+/** Undo from a copy, dropping the copy whether or not the undo succeeds. */
+async function fromSnapshot(key: unknown, restore: (copy: () => string) => Promise<void>) {
+    try {
+        await restore(() => snapshot(key));
+    } finally {
+        snapshots.delete(String(key));
+    }
+}
+
 function propValue(prop: OfficeProp): Scalar {
     if (prop.number !== undefined) return prop.number;
     if (prop.boolean !== undefined) return prop.boolean;
@@ -166,9 +198,9 @@ function sameCell(a: unknown, b: unknown) {
 }
 
 /** What an undo finds in a place the transaction wrote. */
-function found(current: unknown, written: unknown, original: unknown): 'written' | 'original' | 'changed' {
-    if (sameCell(current, written)) return 'written';
-    return sameCell(current, original) ? 'original' : 'changed';
+function found<T>(current: T, written: T, original: T, same: (a: T, b: T) => boolean = sameCell): 'written' | 'original' | 'changed' {
+    if (same(current, written)) return 'written';
+    return same(current, original) ? 'original' : 'changed';
 }
 
 function loadState(range: Excel.Range, typed: boolean) {
@@ -356,6 +388,7 @@ async function excelStep(context: Excel.RequestContext, command: OfficeCommand):
         await requireEditable(context);
         const parent = excelTarget(command.parent);
         if (parent.kind === 'root' && command.type === 'sheet') {
+            known(values, ['name'], 'a new sheet');
             const name = values.get('name');
             const sheet = sheets.add(name === undefined ? undefined : String(name));
             sheet.load('name');
@@ -363,6 +396,7 @@ async function excelStep(context: Excel.RequestContext, command: OfficeCommand):
             return { output: `Added sheet at /${sheet.name}`, undo: { kind: 'delete-sheet', name: sheet.name } };
         }
         if (parent.kind === 'sheet' && command.type === 'row') {
+            known(values, [], 'a new row');
             const row = (command.index ?? 0) + 1;
             context.workbook.worksheets.getItem(parent.sheet).getRange(`${row}:${row}`).insert(Excel.InsertShiftDirection.down);
             await context.sync();
@@ -606,6 +640,45 @@ async function refuseTrackedChanges(context: Word.RequestContext) {
     }
 }
 
+interface ParagraphState { text: string; style: string }
+
+function sameParagraph(a: ParagraphState, b: ParagraphState): boolean {
+    return a.text === b.text && a.style === b.style;
+}
+
+/** Check that a paragraph put back from its copy reads as it was. Some Word
+ * versions add an empty paragraph after OOXML they insert; one found right
+ * after it, ahead of the paragraph that followed it, is removed. */
+async function settleParagraph(context: Word.RequestContext, index: number, step: Undo) {
+    const paragraphs = context.document.body.paragraphs;
+    const read = async () => {
+        paragraphs.load('items/text,items/style');
+        await context.sync();
+        return paragraphs.items;
+    };
+    const count = Number(step.count);
+    const before = step.before as ParagraphState;
+    let items = await read();
+    const extra = items[index];
+    const followed = step.next === null ? items.length === index + 1 : items[index + 1]?.text === step.next;
+    if (items.length === count + 1 && extra?.text === '' && followed) {
+        extra.delete();
+        await context.sync();
+        items = await read();
+    }
+    const restored = items[index - 1];
+    if (restored && restored.text === before.text && restored.style !== before.style) {
+        // A Word that keeps the paragraph's own mark keeps its style too.
+        restored.style = before.style;
+        await context.sync();
+        items = await read();
+    }
+    const back = items[index - 1];
+    if (items.length !== count || !back || !sameParagraph(back, before)) {
+        throw new LiveCommandError(`Paragraph ${index} did not read back as it was before the transaction.`);
+    }
+}
+
 async function wordStep(context: Word.RequestContext, command: OfficeCommand): Promise<Step> {
     const sync = () => context.sync();
     if (fieldName(command.path) !== undefined) {
@@ -637,7 +710,15 @@ async function wordStep(context: Word.RequestContext, command: OfficeCommand): P
         known(values, ['text', 'style'], 'a paragraph');
         const text = values.get('text');
         if (text !== undefined) singleLine(String(text), 'A paragraph');
-        const undo = { kind: 'paragraph', index, text: paragraph.text, style: paragraph.style, written: text ?? paragraph.text };
+        // The paragraph as Word holds it, runs and formatting included, which
+        // an undo puts back: rewriting its text alone would flatten them.
+        const copy = paragraph.getOoxml();
+        await context.sync();
+        const key = keepSnapshot(copy.value);
+        const before: ParagraphState = { text: paragraph.text, style: paragraph.style };
+        const step = { kind: 'paragraph', index, key, before, count: paragraphs.items.length, next: paragraphs.items[index]?.text ?? null };
+        const intended: ParagraphState = { text: text === undefined ? before.text : String(text),
+            style: values.has('style') ? String(values.get('style')) : before.style };
         for (const [name, value] of values) {
             if (name === 'text') paragraph.insertText(String(value), Word.InsertLocation.replace);
             else paragraph.style = String(value);
@@ -645,17 +726,19 @@ async function wordStep(context: Word.RequestContext, command: OfficeCommand): P
         try {
             await context.sync();
         } catch (error) {
-            throw new AppliedError(message(error), undo);
+            throw new AppliedError(message(error), { ...step, after: intended });
         }
-        paragraph.load('text');
+        paragraph.load('text,style');
         await context.sync();
+        const undo = { ...step, after: { text: paragraph.text, style: paragraph.style } };
         if (text !== undefined && paragraph.text !== String(text)) {
             throw new AppliedError(`Paragraph ${index} did not read back as written.`, undo);
         }
-        return { output: `Updated ${command.path}: ${[...values.keys()].join(', ')}`, undo };
+        return { output: `Updated ${command.path}: ${[...values.keys()].join(', ')}`, undo, commit: { kind: 'drop-snapshot', key } };
     }
     case 'add': {
         if (command.parent !== '/body' || (command.type ?? 'paragraph') !== 'paragraph') unsupported('word', command);
+        known(values, ['text', 'style'], 'a new paragraph');
         const text = String(values.get('text') ?? '');
         singleLine(text, 'A paragraph');
         const count = paragraphs.items.length;
@@ -684,10 +767,27 @@ async function wordStep(context: Word.RequestContext, command: OfficeCommand): P
         const index = wordParagraph(command.path);
         if (index === null) unsupported('word', command);
         const paragraph = at(index);
-        const undo = { kind: 'insert-paragraph', index, text: paragraph.text, style: paragraph.style };
-        paragraph.delete();
+        const copy = paragraph.getOoxml();
         await context.sync();
-        return { output: `Removed ${command.path}`, undo };
+        const key = keepSnapshot(copy.value);
+        const record = { kind: 'insert-paragraph', index, key, before: { text: paragraph.text, style: paragraph.style },
+            count: paragraphs.items.length, next: paragraphs.items[index]?.text ?? null };
+        paragraph.delete();
+        try {
+            await context.sync();
+        } catch (error) {
+            throw new AppliedError(message(error), record);
+        }
+        // Word never deletes a document's last paragraph; it empties it instead.
+        paragraphs.load('items/text');
+        await context.sync();
+        const emptied = paragraphs.items.length === record.count;
+        const undo = { ...record, emptied };
+        if (emptied && paragraphs.items[index - 1]?.text !== '') {
+            throw new AppliedError(`Paragraph ${index} did not read back as removed.`, undo);
+        }
+        const output = emptied ? `Removed the text of ${command.path}: Word keeps a document's last paragraph, now empty.` : `Removed ${command.path}`;
+        return { output, undo, commit: { kind: 'drop-snapshot', key } };
     }
     case 'query': {
         const wanted = selector(command, ['paragraph', 'field'], 'word');
@@ -722,31 +822,45 @@ async function wordUndo(context: Word.RequestContext, step: Undo) {
         return;
     }
     const paragraphs = context.document.body.paragraphs;
-    paragraphs.load('items/text');
+    paragraphs.load('items/text,items/style');
     await context.sync();
     const index = Number(step.index);
     const paragraph = paragraphs.items[index - 1];
     switch (step.kind) {
-    case 'paragraph': {
-        if (!paragraph) throw new LiveCommandError(`Paragraph ${index} is gone.`);
-        const state = found(paragraph.text, step.written, step.text);
-        if (state === 'changed') throw changedOutside(`Paragraph ${index}`);
-        if (state === 'written') paragraph.insertText(String(step.text), Word.InsertLocation.replace);
-        paragraph.style = String(step.style);
-        break;
-    }
+    case 'paragraph':
+        await fromSnapshot(step.key, async (copy) => {
+            if (!paragraph) throw new LiveCommandError(`Paragraph ${index} is gone.`);
+            const state = found({ text: paragraph.text, style: paragraph.style }, step.after as ParagraphState, step.before as ParagraphState, sameParagraph);
+            if (state === 'changed') throw changedOutside(`Paragraph ${index}`);
+            if (state === 'original') return;
+            paragraph.insertOoxml(copy(), Word.InsertLocation.replace);
+            await context.sync();
+            await settleParagraph(context, index, step);
+        });
+        return;
     case 'delete-paragraph':
         if (!paragraph) throw new LiveCommandError(`Paragraph ${index} is gone.`);
         if (paragraph.text !== step.written) throw changedOutside(`The added paragraph ${index}`);
         paragraph.delete();
         break;
-    case 'insert-paragraph': {
-        const restored = paragraph
-            ? paragraph.insertParagraph(String(step.text), Word.InsertLocation.before)
-            : context.document.body.insertParagraph(String(step.text), Word.InsertLocation.end);
-        restored.style = String(step.style);
-        break;
-    }
+    case 'insert-paragraph':
+        await fromSnapshot(step.key, async (copy) => {
+            const count = Number(step.count);
+            const before = step.before as ParagraphState;
+            // A paragraph still in its place was never removed.
+            if (paragraphs.items.length === count && paragraph && sameParagraph(paragraph, before)) return;
+            const removed = paragraphs.items.length === count - 1 && (paragraph?.text ?? null) === step.next;
+            // A last paragraph Word emptied rather than deleted; unknown when the removal failed partway.
+            const emptied = step.emptied !== false && paragraphs.items.length === count && paragraph?.text === '' && before.text !== '';
+            if (!removed && !emptied) throw changedOutside(`The paragraphs around paragraph ${index}`);
+            const placeholder = emptied ? paragraph! : paragraph
+                ? paragraph.insertParagraph('', Word.InsertLocation.before)
+                : context.document.body.insertParagraph('', Word.InsertLocation.end);
+            placeholder.insertOoxml(copy(), Word.InsertLocation.replace);
+            await context.sync();
+            await settleParagraph(context, index, step);
+        });
+        return;
     default: throw new LiveCommandError(`Unknown undo step ${step.kind}.`);
     }
     await context.sync();
@@ -762,6 +876,219 @@ function deckTarget(path: string | undefined): { slide: number; shape?: number }
 }
 
 const shapeFields = 'items/id,items/name,items/type,items/left,items/top,items/width,items/height';
+
+/** A shape's fill: its type, with the colour and transparency of a solid fill. */
+interface FillState { type: string; color?: string; transparency?: number | null }
+
+/** What a shape set can change, as it reads before and after the write. */
+interface ShapeState { text: string; left: number; top: number; width: number; height: number; fill?: FillState }
+
+const geometry = ['left', 'top', 'width', 'height'] as const;
+
+/** Fill types as OfficeCLI reads them. An undo can put back only none or a
+ * solid colour: Office.js sets no gradient, pattern, or picture fill. */
+const fillNames: Record<string, string> = { NoFill: 'none', Gradient: 'gradient', Pattern: 'pattern', PictureAndTexture: 'picture', SlideBackground: 'background' };
+const restorableFills = new Set(['NoFill', 'Solid']);
+
+/** Theme colours spelled without a digit; accent1, tx1 and the rest fail the colour-name pattern. */
+const themeColourNames = new Set(['hlink', 'folhlink', 'phclr']);
+
+/** A colour as PowerPoint reads it back: #RRGGBB, or an HTML colour name. */
+function colour(text: string | undefined): string {
+    const hex = /^#?([0-9a-f]{6})$/i.exec(text ?? '');
+    return hex ? `#${hex[1]!.toUpperCase()}` : (text ?? '').toLowerCase();
+}
+
+/** The fill a command asks for, in OfficeCLI's forms: a colour such as #26C485, 26C485, or red, or none. */
+function requestedFill(value: Scalar): FillState {
+    const text = String(value).trim();
+    if (/^none$/i.test(text)) return { type: 'NoFill' };
+    if (/^#?[0-9a-f]{6}$/i.test(text) || (/^[a-z]+$/i.test(text) && !themeColourNames.has(text.toLowerCase()))) {
+        return { type: 'Solid', color: colour(text) };
+    }
+    throw new LiveCommandError(`The fill ${text} is not a colour such as #26C485 or red, or none. ` +
+        'Close the presentation to give a shape a theme colour such as accent1.');
+}
+
+/** Whether two fills match. A transparency either side did not record matches any. */
+function sameFill(a: FillState | undefined, b: FillState | undefined): boolean {
+    if (!a || !b || a.type !== b.type) return false;
+    if (a.type !== 'Solid') return true;
+    const opacity = a.transparency == null || b.transparency == null || Math.abs(a.transparency - b.transparency) < 0.001;
+    return colour(a.color) === colour(b.color) && opacity;
+}
+
+/** Whether PowerPoint took the fill a command asked for. A colour name reads back as #RRGGBB. */
+function tookFill(read: FillState | undefined, asked: FillState): boolean {
+    if (read?.type !== asked.type) return false;
+    return asked.type !== 'Solid' || !asked.color!.startsWith('#') || colour(read.color) === asked.color;
+}
+
+/** Positions PowerPoint keeps in EMUs compare to a hundredth of a point. */
+function nearly(a: number, b: number): boolean {
+    return Math.abs(a - b) < 0.01;
+}
+
+function putFill(shape: PowerPoint.Shape, fill: FillState) {
+    if (fill.type === 'NoFill') {
+        shape.fill.clear();
+        return;
+    }
+    shape.fill.setSolidColor(fill.color!);
+    if (typeof fill.transparency === 'number') shape.fill.transparency = fill.transparency;
+}
+
+/** Read what a shape set can change. A shape with no text, such as a picture, reads as empty text. */
+async function shapeState(context: PowerPoint.RequestContext, shape: PowerPoint.Shape, withFill: boolean): Promise<ShapeState> {
+    shape.load('left,top,width,height');
+    if (withFill) shape.fill.load('type,foregroundColor,transparency');
+    await context.sync();
+    const range = shape.textFrame.textRange;
+    range.load('text');
+    let text = '';
+    try {
+        await context.sync();
+        text = range.text;
+    } catch {
+        // The shape has no text frame.
+    }
+    const state: ShapeState = { text, left: shape.left, top: shape.top, width: shape.width, height: shape.height };
+    if (withFill) {
+        const { type, foregroundColor, transparency } = shape.fill;
+        state.fill = type === 'Solid' ? { type, color: colour(foregroundColor), transparency } : { type };
+    }
+    return state;
+}
+
+/** A shape's fill as OfficeCLI reads it: none, #RRGGBB, or the kind of fill. */
+async function fillOf(context: PowerPoint.RequestContext, shape: PowerPoint.Shape): Promise<{ fill?: string }> {
+    if (!supported('PowerPointApi', '1.4')) return {};
+    shape.fill.load('type,foregroundColor');
+    try {
+        await context.sync();
+    } catch {
+        return {};
+    }
+    const { type, foregroundColor } = shape.fill;
+    return { fill: type === 'Solid' ? colour(foregroundColor) : fillNames[type] ?? String(type).toLowerCase() };
+}
+
+/** Shapes with no text frame; loading one's text fails the whole batch. */
+const textless = new Set(['Image', 'Line', 'Group', 'Table', 'Chart', 'Media', 'Ink', 'Model3D', 'Ole', 'SmartArt', 'ContentApp', 'Graphic', 'Diagram', 'Unsupported']);
+
+/** Each shape's text, empty for a shape without any. The shapes' types must be loaded. */
+async function shapeTexts(context: PowerPoint.RequestContext, shapes: PowerPoint.Shape[]): Promise<string[]> {
+    const ranges = shapes.map((shape) => {
+        if (textless.has(shape.type)) return undefined;
+        const range = shape.textFrame.textRange;
+        range.load('text');
+        return range;
+    });
+    await context.sync().catch(() => undefined);
+    return ranges.map((range) => {
+        try {
+            return range?.text ?? '';
+        } catch {
+            return '';
+        }
+    });
+}
+
+/** A shape on a slide, as the check that a slide came back compares it. */
+interface ShapeEntry { id: string; name: string; type: string; text: string; left: number; top: number; width: number; height: number }
+
+async function slideShapes(context: PowerPoint.RequestContext, slide: PowerPoint.Slide): Promise<ShapeEntry[]> {
+    slide.shapes.load(shapeFields);
+    await context.sync();
+    const shapes = slide.shapes.items;
+    const texts = await shapeTexts(context, shapes);
+    return shapes.map((shape, i) => ({ id: shape.id, name: shape.name, type: String(shape.type), text: texts[i]!,
+        left: shape.left, top: shape.top, width: shape.width, height: shape.height }));
+}
+
+/** Whether two slides hold the same shapes, compared by what they show,
+ * since a slide put back from a copy may give its shapes new IDs. */
+function sameShapes(a: ShapeEntry[], b: ShapeEntry[]): boolean {
+    return a.length === b.length && a.every((shape, i) => {
+        const other = b[i]!;
+        return shape.name === other.name && shape.type === other.type && shape.text === other.text &&
+            geometry.every((name) => nearly(shape[name], other[name]));
+    });
+}
+
+/** A slide's place in the deck's design: its layout and that layout's master. */
+interface SlideDesign { layout: string; master: string }
+
+async function slideDesign(context: PowerPoint.RequestContext, slide: PowerPoint.Slide): Promise<SlideDesign> {
+    slide.layout.load('id');
+    slide.slideMaster.load('id');
+    await context.sync();
+    return { layout: slide.layout.id, master: slide.slideMaster.id };
+}
+
+/** A slide put back from a copy comes back under a new ID, and its shapes
+ * may too. The undo steps after it find them through this. */
+class MovedSlides {
+    private readonly slides = new Map<string, string>();
+    private readonly shapes = new Map<string, string>();
+
+    slide(id: string): string {
+        let current = id;
+        for (let hops = 0; this.slides.has(current) && hops < 10_000; hops++) current = this.slides.get(current)!;
+        return current;
+    }
+
+    shape(slideId: string, id: string): string {
+        return this.shapes.get(`${slideId}\n${id}`) ?? id;
+    }
+
+    /** A named shape's target ID: its slide's ID, a colon, and its own ID. */
+    target(id: string): string {
+        const colon = id.indexOf(':');
+        if (colon < 0) return id;
+        const slide = this.slide(id.slice(0, colon));
+        return `${slide}:${this.shape(slide, id.slice(colon + 1))}`;
+    }
+
+    record(from: string, to: string, before: ShapeEntry[], now: ShapeEntry[]) {
+        if (from !== to) this.slides.set(from, to);
+        before.forEach((shape, i) => this.shapes.set(`${to}\n${shape.id}`, now[i]!.id));
+    }
+}
+
+/** Put a slide back from its copy as slide `index`, in place of `replacing`
+ * when given, and check it came back as it was before the transaction. */
+async function putSlide(context: PowerPoint.RequestContext, slides: PowerPoint.SlideCollection, copy: string, index: number,
+    step: Undo, moved: MovedSlides, from: string, replacing?: PowerPoint.Slide) {
+    const previous = index > 1 ? slides.items[index - 2] : undefined;
+    // The deck's own theme, so the copy brings no second master with it.
+    context.presentation.insertSlidesFromBase64(copy, { formatting: 'UseDestinationTheme', ...(previous ? { targetSlideId: previous.id } : {}) });
+    await context.sync();
+    if (replacing) {
+        replacing.delete();
+        await context.sync();
+    }
+    slides.load('items/id');
+    await context.sync();
+    const restored = slides.items[index - 1];
+    if (!restored || slides.items.length !== Number(step.count)) {
+        throw new LiveCommandError(`The deck did not read back as it was before the transaction: it holds ${slides.items.length} slides.`);
+    }
+    const design = step.design as SlideDesign;
+    let now = await slideDesign(context, restored);
+    if (now.layout !== design.layout || now.master !== design.master) {
+        // A deck with several masters can match the copy to another layout.
+        restored.applyLayout(context.presentation.slideMasters.getItem(design.master).layouts.getItem(design.layout));
+        await context.sync();
+        now = await slideDesign(context, restored);
+    }
+    const before = step.before as ShapeEntry[];
+    const shapes = await slideShapes(context, restored);
+    if (now.layout !== design.layout || now.master !== design.master || !sameShapes(shapes, before)) {
+        throw new LiveCommandError(`Slide ${index} did not read back as it was before the transaction.`);
+    }
+    moved.record(from, restored.id, before, shapes);
+}
 
 async function deckStep(context: PowerPoint.RequestContext, command: OfficeCommand): Promise<Step> {
     const sync = () => context.sync();
@@ -781,15 +1108,7 @@ async function deckStep(context: PowerPoint.RequestContext, command: OfficeComma
         await context.sync();
         return slide.shapes.items;
     };
-    const texts = async (shapes: PowerPoint.Shape[]) => {
-        const frames = shapes.map((shape) => {
-            const range = shape.textFrame.textRange;
-            range.load('text');
-            return range;
-        });
-        await context.sync().catch(() => undefined);
-        return frames.map((range) => { try { return range.text; } catch { return ''; } });
-    };
+    const texts = (shapes: PowerPoint.Shape[]) => shapeTexts(context, shapes);
     const values = props(command);
     switch (command.command) {
     case 'get': {
@@ -803,7 +1122,7 @@ async function deckStep(context: PowerPoint.RequestContext, command: OfficeComma
         const shape = shapes[target.shape - 1];
         if (!shape) throw new LiveCommandError(`Slide ${target.slide} has no shape ${target.shape}.`);
         return { output: { path: command.path, type: shape.type, name: shape.name, text: text[target.shape - 1],
-            left: shape.left, top: shape.top, width: shape.width, height: shape.height } };
+            left: shape.left, top: shape.top, width: shape.width, height: shape.height, ...await fillOf(context, shape) } };
     }
     case 'set': {
         const target = deckTarget(command.path);
@@ -812,32 +1131,47 @@ async function deckStep(context: PowerPoint.RequestContext, command: OfficeComma
         const shape = shapes[target.shape - 1];
         if (!shape) throw new LiveCommandError(`Slide ${target.slide} has no shape ${target.shape}.`);
         known(values, ['text', 'left', 'top', 'width', 'height', 'fill'], 'a shape');
-        const [text] = await texts([shape]);
-        const written = values.get('text');
-        const undo = { kind: 'shape', slide: target.slide, id: shape.id, text, written: written ?? text,
-            left: shape.left, top: shape.top, width: shape.width, height: shape.height };
+        const fill = values.has('fill') ? requestedFill(values.get('fill')!) : undefined;
+        if (fill && !supported('PowerPointApi', '1.4')) unsupported('powerpoint', command);
+        const before = await shapeState(context, shape, fill !== undefined);
+        if (fill && !restorableFills.has(before.fill!.type)) {
+            throw new LiveCommandError(`${command.path} has a ${fillNames[before.fill!.type] ?? before.fill!.type} fill, which an undo could not put back. ` +
+                'Close the presentation to change the saved file instead.');
+        }
+        // What the command means to leave, which an undo compares with if
+        // Office fails partway through applying it.
+        const intended: ShapeState = { ...before };
         for (const [name, value] of values) {
             switch (name) {
-            case 'text': shape.textFrame.textRange.text = String(value); break;
-            case 'left': shape.left = Number(value); break;
-            case 'top': shape.top = Number(value); break;
-            case 'width': shape.width = Number(value); break;
-            case 'height': shape.height = Number(value); break;
-            default: shape.fill.setSolidColor(String(value)); break;
+            case 'text': intended.text = shape.textFrame.textRange.text = String(value); break;
+            case 'left': intended.left = shape.left = Number(value); break;
+            case 'top': intended.top = shape.top = Number(value); break;
+            case 'width': intended.width = shape.width = Number(value); break;
+            case 'height': intended.height = shape.height = Number(value); break;
+            default: putFill(shape, fill!); intended.fill = fill; break;
             }
         }
+        // Text can resize a shape that fits its text, so a text change also
+        // compares and puts back the shape's size and position.
+        const aspects = new Set(values.keys());
+        if (aspects.has('text')) for (const name of geometry) aspects.add(name);
+        const step = { kind: 'shape', slide: target.slide, id: shape.id, aspects: [...aspects], before };
         try {
             await context.sync();
         } catch (error) {
-            throw new AppliedError(message(error), undo);
+            throw new AppliedError(message(error), { ...step, after: intended });
         }
-        if (written !== undefined && (await texts([shape]))[0] !== String(written)) {
+        const undo = { ...step, after: await shapeState(context, shape, fill !== undefined) };
+        const written = values.get('text');
+        if (written !== undefined && undo.after.text !== String(written)) {
             throw new AppliedError(`The text of ${command.path} did not read back as written.`, undo);
         }
+        if (fill && !tookFill(undo.after.fill, fill)) throw new AppliedError(`The fill of ${command.path} did not read back as written.`, undo);
         return { output: `Updated ${command.path}: ${[...values.keys()].join(', ')}`, undo };
     }
     case 'add': {
         if (command.parent === '/' && command.type === 'slide') {
+            known(values, [], 'a new slide');
             slides.add();
             await context.sync();
             slides.load('items/id');
@@ -848,6 +1182,9 @@ async function deckStep(context: PowerPoint.RequestContext, command: OfficeComma
         }
         const target = deckTarget(command.parent);
         if (target === null || target.shape !== undefined || !['shape', 'textbox'].includes(command.type ?? '')) unsupported('powerpoint', command);
+        known(values, ['text', 'left', 'top', 'width', 'height', 'fill'], 'a new shape');
+        const fill = values.has('fill') ? requestedFill(values.get('fill')!) : undefined;
+        if (fill && !supported('PowerPointApi', '1.4')) unsupported('powerpoint', command);
         const slide = slideAt(target.slide);
         const text = String(values.get('text') ?? '');
         const shape = slide.shapes.addTextBox(text, {
@@ -856,31 +1193,62 @@ async function deckStep(context: PowerPoint.RequestContext, command: OfficeComma
         });
         shape.load('id');
         await context.sync();
+        const undo = { kind: 'delete-shape', slide: target.slide, id: shape.id, written: text };
+        if (fill) {
+            // The shape exists before its fill is applied, so a fill Office
+            // refuses still has the shape removed with the rest.
+            putFill(shape, fill);
+            try {
+                await context.sync();
+            } catch (error) {
+                throw new AppliedError(message(error), undo);
+            }
+            if (!tookFill((await shapeState(context, shape, true)).fill, fill)) {
+                throw new AppliedError(`The fill of the shape added to slide ${target.slide} did not read back as written.`, undo);
+            }
+        }
         const count = (await shapesOf(slide)).length;
-        return { output: `Added shape at /slide[${target.slide}]/shape[${count}]`, undo: { kind: 'delete-shape', slide: target.slide, id: shape.id, written: text } };
+        return { output: `Added shape at /slide[${target.slide}]/shape[${count}]`, undo };
     }
     case 'remove': {
         const target = deckTarget(command.path);
         if (target === null) unsupported('powerpoint', command);
         const slide = slideAt(target.slide);
-        if (target.shape === undefined) {
-            const exportable = slide as unknown as { exportAsBase64?: () => OfficeExtension.ClientResult<string> };
-            if (!supported('PowerPointApi', '1.8') || !exportable.exportAsBase64) unsupported('powerpoint', command);
-            const saved = exportable.exportAsBase64();
-            const previous = target.slide > 1 ? slides.items[target.slide - 2]!.id : undefined;
-            await context.sync();
-            slide.delete();
-            await context.sync();
-            return { output: `Removed ${command.path}`, undo: { kind: 'insert-slide', base64: saved.value, after: previous } };
-        }
         const shapes = await shapesOf(slide);
-        const shape = shapes[target.shape - 1];
-        if (!shape) throw new LiveCommandError(`Slide ${target.slide} has no shape ${target.shape}.`);
-        const [text] = await texts([shape]);
-        const undo = { kind: 'insert-shape', slide: target.slide, text, left: shape.left, top: shape.top, width: shape.width, height: shape.height };
-        shape.delete();
+        const shape = target.shape === undefined ? undefined : shapes[target.shape - 1];
+        if (target.shape !== undefined && !shape) throw new LiveCommandError(`Slide ${target.slide} has no shape ${target.shape}.`);
+        // Office.js copies no single shape, so a removal is undone from a copy
+        // of its whole slide, and a PowerPoint that cannot export one refuses it.
+        if (!supported('PowerPointApi', '1.8') || typeof slide.exportAsBase64 !== 'function') {
+            throw new LiveCommandError(`Removing a ${shape ? 'shape' : 'slide'} from an open presentation needs PowerPointApi 1.8 ` +
+                '(PowerPoint 16.96 or later on a Mac, 2504 or later on Windows), so the removal can be undone. ' +
+                'Close the presentation to change the saved file instead.');
+        }
+        const before = await slideShapes(context, slide);
+        const design = await slideDesign(context, slide);
+        const copy = slide.exportAsBase64();
         await context.sync();
-        return { output: `Removed ${command.path}`, undo };
+        const key = keepSnapshot(copy.value);
+        const record = { key, slide: target.slide, id: slide.id, before, design, count: slides.items.length };
+        const commit = { kind: 'drop-snapshot', key };
+        if (!shape) {
+            const undo = { kind: 'insert-slide', ...record };
+            slide.delete();
+            try {
+                await context.sync();
+            } catch (error) {
+                throw new AppliedError(message(error), undo);
+            }
+            return { output: `Removed ${command.path}`, undo, commit };
+        }
+        shape.delete();
+        try {
+            await context.sync();
+        } catch (error) {
+            throw new AppliedError(message(error), { kind: 'restore-slide', ...record, left: before.filter((_, i) => i !== target.shape! - 1) });
+        }
+        // What the removal left, which the undo checks the slide still holds.
+        return { output: `Removed ${command.path}`, undo: { kind: 'restore-slide', ...record, left: await slideShapes(context, slide) }, commit };
     }
     case 'query': {
         const wanted = selector(command, ['slide', 'shape'], 'powerpoint');
@@ -917,9 +1285,9 @@ async function deckStep(context: PowerPoint.RequestContext, command: OfficeComma
     return unsupported('powerpoint', command);
 }
 
-async function deckUndo(context: PowerPoint.RequestContext, step: Undo) {
+async function deckUndo(context: PowerPoint.RequestContext, step: Undo, moved: MovedSlides) {
     if (step.kind === 'field') {
-        await fieldUndo(await slideTargets(context), () => context.sync(), step);
+        await fieldUndo(await slideTargets(context), () => context.sync(), { ...step, id: moved.target(String(step.id)) });
         return;
     }
     const slides = context.presentation.slides;
@@ -931,20 +1299,60 @@ async function deckUndo(context: PowerPoint.RequestContext, step: Undo) {
         await context.sync();
         return range.text;
     };
+    const shapeOn = (index: unknown, id: unknown) => {
+        const slide = slides.items[Number(index) - 1];
+        if (!slide) throw new LiveCommandError(`The deck has no slide ${index}.`);
+        return slide.shapes.getItem(moved.shape(slide.id, String(id)));
+    };
     switch (step.kind) {
     case 'shape': {
-        const shape = slides.items[Number(step.slide) - 1]!.shapes.getItem(String(step.id));
-        const state = found(await shapeText(shape), step.written, step.text);
-        if (state === 'changed') throw changedOutside(`The text of shape ${step.id}`);
-        if (state === 'written') shape.textFrame.textRange.text = String(step.text ?? '');
-        shape.left = Number(step.left);
-        shape.top = Number(step.top);
-        shape.width = Number(step.width);
-        shape.height = Number(step.height);
-        break;
+        const shape = shapeOn(step.slide, step.id);
+        const aspects = step.aspects as string[];
+        const before = step.before as ShapeState;
+        const after = step.after as ShapeState;
+        const withFill = aspects.includes('fill');
+        const current = await shapeState(context, shape, withFill);
+        // Each property the command wrote is restored only while it still
+        // holds what the command left; one someone changed since is kept.
+        const restored: string[] = [];
+        let kept = false;
+        if (aspects.includes('text')) {
+            const state = found(current.text, after.text, before.text);
+            kept ||= state === 'changed';
+            if (state === 'written') {
+                shape.textFrame.textRange.text = before.text;
+                restored.push('text');
+            }
+        }
+        for (const name of geometry) {
+            if (!aspects.includes(name)) continue;
+            const state = found(current[name], after[name], before[name], nearly);
+            kept ||= state === 'changed';
+            if (state === 'written') {
+                shape[name] = before[name];
+                restored.push(name);
+            }
+        }
+        if (withFill) {
+            const state = found(current.fill, after.fill, before.fill, sameFill);
+            kept ||= state === 'changed';
+            if (state === 'written') {
+                putFill(shape, before.fill!);
+                restored.push('fill');
+            }
+        }
+        await context.sync();
+        // An undo that reports success has put each property back.
+        const now = restored.length ? await shapeState(context, shape, withFill) : current;
+        const back = (name: string) => name === 'text' ? now.text === before.text
+            : name === 'fill' ? sameFill(now.fill, before.fill) : nearly(now[name as typeof geometry[number]], before[name as typeof geometry[number]]);
+        const missed = restored.filter((name) => !back(name));
+        if (missed.length) throw new LiveCommandError(`Shape ${step.id} did not read back as it was before the transaction: ${missed.join(', ')}.`);
+        if (kept) throw changedOutside(`Part of shape ${step.id}`);
+        return;
     }
     case 'delete-slide': {
-        const slide = slides.getItem(String(step.id));
+        const slide = slides.getItem(moved.slide(String(step.id)));
         slide.shapes.load('items');
         await context.sync();
         if (slide.shapes.items.length !== step.shapes) throw changedOutside('The added slide');
@@ -952,18 +1360,32 @@ async function deckUndo(context: PowerPoint.RequestContext, step: Undo) {
         break;
     }
     case 'delete-shape': {
-        const shape = slides.items[Number(step.slide) - 1]!.shapes.getItem(String(step.id));
+        const shape = shapeOn(step.slide, step.id);
         if (await shapeText(shape) !== step.written) throw changedOutside('The added shape');
         shape.delete();
         break;
     }
-    case 'insert-shape':
-        slides.items[Number(step.slide) - 1]!.shapes.addTextBox(String(step.text ?? ''), {
-            left: Number(step.left), top: Number(step.top), width: Number(step.width), height: Number(step.height) });
-        break;
     case 'insert-slide':
-        context.presentation.insertSlidesFromBase64(String(step.base64), step.after === undefined ? {} : { targetSlideId: String(step.after) });
-        break;
+        await fromSnapshot(step.key, async (copy) => {
+            // A slide still there was never removed.
+            if (slides.items.some((slide) => slide.id === moved.slide(String(step.id)))) return;
+            if (slides.items.length !== Number(step.count) - 1) throw changedOutside('The slides around the removed one');
+            await putSlide(context, slides, copy(), Number(step.slide), step, moved, String(step.id));
+        });
+        return;
+    case 'restore-slide':
+        await fromSnapshot(step.key, async (copy) => {
+            const id = moved.slide(String(step.id));
+            const index = slides.items.findIndex((slide) => slide.id === id);
+            if (index < 0) throw new LiveCommandError('The slide the transaction changed is gone.');
+            const slide = slides.items[index]!;
+            const now = await slideShapes(context, slide);
+            // A slide that still holds the shape was never changed.
+            if (sameShapes(now, step.before as ShapeEntry[])) return;
+            if (!sameShapes(now, step.left as ShapeEntry[])) throw changedOutside(`Slide ${index + 1}`);
+            await putSlide(context, slides, copy(), index + 1, step, moved, id, slide);
+        });
+        return;
     default: throw new LiveCommandError(`Unknown undo step ${step.kind}.`);
     }
     await context.sync();
@@ -1015,17 +1437,23 @@ export function applyOfficeCommands(app: OfficeApp, commands: OfficeCommand[], c
 export function undoOfficeCommands(app: OfficeApp, undo: Undo[]): Promise<void> {
     if (app === 'excel') return Excel.run(async (context) => { for (const step of undo) await excelUndo(context, step); });
     if (app === 'word') return Word.run(async (context) => { for (const step of undo) await wordUndo(context, step); });
-    return PowerPoint.run(async (context) => { for (const step of undo) await deckUndo(context, step); });
+    return PowerPoint.run(async (context) => {
+        const moved = new MovedSlides();
+        for (const step of undo) await deckUndo(context, step, moved);
+    });
 }
 
 /** Remove what was kept to undo a transaction that succeeded. */
-export function commitOfficeCommands(app: OfficeApp, commit: Undo[]): Promise<void> {
-    if (app !== 'excel' || commit.length === 0) return Promise.resolve();
-    return Excel.run(async (context) => {
-        for (const step of commit) {
-            if (step.kind !== 'drop-sheet') throw new LiveCommandError(`Unknown cleanup ${step.kind}.`);
-            context.workbook.worksheets.getItem(String(step.name)).delete();
-        }
+export async function commitOfficeCommands(app: OfficeApp, commit: Undo[]): Promise<void> {
+    const sheets: Undo[] = [];
+    for (const step of commit) {
+        if (step.kind === 'drop-snapshot') snapshots.delete(String(step.key));
+        else if (app === 'excel' && step.kind === 'drop-sheet') sheets.push(step);
+        else throw new LiveCommandError(`Unknown cleanup ${step.kind}.`);
+    }
+    if (sheets.length === 0) return;
+    await Excel.run(async (context) => {
+        for (const step of sheets) context.workbook.worksheets.getItem(String(step.name)).delete();
         await context.sync();
     });
 }

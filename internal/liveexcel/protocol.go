@@ -22,6 +22,7 @@ type hello struct {
 	App            ooxml.App `json:"app,omitempty"`
 	OfficeCommands bool      `json:"office_commands,omitempty"`
 	CellValues     bool      `json:"cell_values,omitempty"`
+	SlideCopies    bool      `json:"slide_copies,omitempty"`
 }
 
 type command struct {

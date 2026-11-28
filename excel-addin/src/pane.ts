@@ -333,8 +333,10 @@ async function open(settings: Connection) {
             { pair_code: settings.code };
         const app = officeApp === 'excel' ? {} : { app: officeApp };
         const cellValues = officeApp === 'excel' && Office.context.requirements.isSetSupported('ExcelApi', '1.16');
+        // A PowerPoint that copies slides can undo a removal; one that cannot refuses it.
+        const slideCopies = officeApp === 'powerpoint' ? { slide_copies: Office.context.requirements.isSetSupported('PowerPointApi', '1.8') } : {};
         socket.send(JSON.stringify({
-            protocol: 1, document: documentURL, workbook: shortcut, office_commands: true, cell_values: cellValues, ...app, ...credential,
+            protocol: 1, document: documentURL, workbook: shortcut, office_commands: true, cell_values: cellValues, ...slideCopies, ...app, ...credential,
         }));
     };
     socket.onmessage = (event) => {

@@ -62,6 +62,7 @@ type peer struct {
 	app            ooxml.App
 	officeCommands bool
 	cellValues     bool
+	slideCopies    bool
 	alias          string // guarded by hub.mu
 	revision       atomic.Uint64
 	revoked        atomic.Bool
@@ -112,7 +113,8 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := &peer{conn: conn, file: identity.workbook, binding: rand.Text(), alias: identity.alias, app: identity.app,
-		officeCommands: request.OfficeCommands, cellValues: request.CellValues, ready: make(chan struct{}), closed: make(chan struct{})}
+		officeCommands: request.OfficeCommands, cellValues: request.CellValues, slideCopies: request.SlideCopies,
+		ready: make(chan struct{}), closed: make(chan struct{})}
 	if h.peers[identity.workbook] != nil {
 		h.mu.Unlock()
 		_ = wsjson.Write(ctx, conn, frame{Type: "error", Code: "workbook_connected", Message: "This workbook already has a connection."})
