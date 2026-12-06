@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-rc.22
+
+- Fill Excel templates with entered values or one record from a CSV or
+  workbook. Map inputs to named cells or addresses and replace
+  `{{placeholders}}` in selected text cells.
+- Fill template fields and a line-item table in one verified copy. Reopen
+  the saved job in the Excel preview pane or run it with the CLI or MCP.
+
 ## 0.1.0-rc.21
 
 - Record Excel totals and combine them with table edits. Replay a recipe

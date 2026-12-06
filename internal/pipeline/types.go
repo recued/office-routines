@@ -64,6 +64,7 @@ type WorkbookTarget struct {
 	Columns      map[string]string `json:"columns,omitempty"`
 	ImageColumns []string          `json:"image_columns,omitempty"`
 	Fill         bool              `json:"fill,omitempty"`
+	Fields       *WorkbookFields   `json:"-"`
 }
 
 type LiveTarget struct {

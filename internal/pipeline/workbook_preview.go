@@ -20,6 +20,7 @@ type WorkbookPreview struct {
 	Unmatched    []PreviewRow       `json:"unmatched"`
 	PreviousRows *int               `json:"previous_rows,omitempty"`
 	ResultRows   *int               `json:"result_rows,omitempty"`
+	FieldCells   int                `json:"field_cells,omitempty"`
 }
 
 type PreviewRow struct {

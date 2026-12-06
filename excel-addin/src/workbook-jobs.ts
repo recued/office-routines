@@ -8,6 +8,11 @@ type Mode = 'amounts' | 'fill' | 'refresh' | 'template';
 type WorksheetSource = { sheet?: string; table?: string };
 type ValueType = 'text' | 'integer' | 'decimal' | 'date' | 'boolean';
 type Mapping = { source: string; target: string; type: ValueType; scale?: number };
+type FieldMapping = {
+    name?: string; worksheet?: string; cell?: string; source?: string;
+    type?: ValueType; scale?: number; interpolate?: boolean;
+};
+type FieldSource = WorksheetSource & { file: string; row?: number };
 interface ReportDraft {
     version: 1;
     kind: 'table_report';
@@ -17,6 +22,9 @@ interface ReportDraft {
     table: string;
     key?: Mapping;
     values: Mapping[];
+    fields?: FieldMapping[];
+    field_values?: Record<string, string>;
+    field_source?: FieldSource;
 }
 interface ReportInputs {
     headers: string[];
@@ -28,6 +36,7 @@ interface ReportPreview {
     input_rows: number;
     matched_rows: number;
     result_rows?: number;
+    field_cells?: number;
     changed_cells: number;
     unmatched: unknown[];
     changes: { sheet: string; cell: string; before: string; after: string }[];
@@ -138,6 +147,187 @@ class CompareSide {
     }
 }
 
+class TemplateFieldsEditor {
+    private readonly parent = this.element<HTMLDetailsElement>('report-template-fields');
+    private readonly mappingRows = this.element('report-field-mappings');
+    private readonly valueRows = this.element('report-field-values');
+    private readonly mode = this.element<HTMLSelectElement>('report-field-source-mode');
+    private readonly file = this.element<HTMLInputElement>('report-field-source-path');
+    private readonly choice = this.element<HTMLSelectElement>('report-field-source-choice');
+    private readonly row = this.element<HTMLInputElement>('report-field-source-row');
+    private readonly mappings: { target: HTMLInputElement; source: HTMLInputElement; kind: HTMLSelectElement; scale?: number }[] = [];
+    private readonly values: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
+    private sourceFile = '';
+
+    constructor(private request: WorkbookRequest, private work: (task: () => Promise<void>) => Promise<void>,
+        pick: () => Promise<{ target: string; text: string }>, choose: () => Promise<string>, private changed: () => void) {
+        this.element('report-add-selected-field').onclick = () => this.work(async () => {
+            const cell = await pick();
+            const names = [...cell.text.matchAll(/\{\{([^{}\r\n]+)\}\}/g)].map((match) => match[1].trim()).filter(Boolean);
+            this.addMapping(cell.target, '', names.length ? 'placeholders' : 'text');
+            for (const name of names) this.ensureValue(name);
+            this.changed();
+        });
+        this.element('report-add-field').onclick = () => this.addMapping().focus();
+        this.element('report-add-value').onclick = () => this.addValue().focus();
+        this.element('report-pick-field-source').onclick = () => this.work(async () => {
+            const path = await choose();
+            if (!path) return;
+            this.file.value = path;
+            await this.inspectSource();
+        });
+        this.file.onchange = () => this.work(() => this.inspectSource());
+        this.mode.onchange = () => this.showData();
+    }
+
+    private element<T extends HTMLElement>(id: string) {
+        return node<T>(document, '#' + id);
+    }
+
+    setVisible(fill: boolean, picker = false) {
+        this.parent.hidden = !fill;
+        this.element('report-pick-field-source').hidden = !picker;
+    }
+
+    private showData() {
+        this.element('report-field-data').hidden = this.mappings.length === 0;
+        this.element('report-entered-values').hidden = this.mode.value !== 'entered';
+        this.element('report-field-record').hidden = this.mode.value !== 'record';
+        this.changed();
+    }
+
+    private text(value: string, placeholder = '') {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.autocomplete = 'off';
+        input.placeholder = placeholder;
+        input.value = value;
+        return input;
+    }
+
+    private addMapping(address = '', input = '', type = 'text', scale?: number) {
+        const target = this.text(address, 'CustomerName or Invoice!B4');
+        const source = this.text(input, 'customer');
+        const kind = document.createElement('select');
+        options(kind, [...types, ['placeholders', 'Replace {{placeholders}}']], type);
+        const mapping = { target, source, kind, scale };
+        const group = document.createElement('div');
+        group.className = 'mapping-row stack';
+        const sourceField = label('Input name or source column', source);
+        const update = () => {
+            sourceField.hidden = kind.value === 'placeholders';
+            if (!sourceField.hidden) this.ensureValue(source.value.trim());
+            this.changed();
+        };
+        kind.onchange = source.onchange = update;
+        group.append(label('Destination', target), label('Fill as', kind), sourceField,
+            this.removeButton('Remove field', group, this.mappings, mapping));
+        this.mappingRows.append(group);
+        this.mappings.push(mapping);
+        update();
+        this.showData();
+        return target;
+    }
+
+    private ensureValue(key: string) {
+        if (key && !this.values.some((row) => row.key.value.trim() === key)) this.addValue(key);
+    }
+
+    private addValue(name = '', content = '') {
+        const key = this.text(name);
+        const value = this.text(content);
+        const entry = { key, value };
+        const group = document.createElement('div');
+        group.className = 'mapping-row stack';
+        const inputs = document.createElement('div');
+        inputs.className = 'mapping-fields';
+        inputs.append(label('Input name', key), label('Value', value));
+        group.append(inputs, this.removeButton('Remove value', group, this.values, entry));
+        this.valueRows.append(group);
+        this.values.push(entry);
+        this.changed();
+        return key;
+    }
+
+    private removeButton<T>(title: string, group: HTMLElement, entries: T[], entry: T) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'quiet';
+        button.textContent = title;
+        button.onclick = () => {
+            entries.splice(entries.indexOf(entry), 1);
+            group.remove();
+            this.showData();
+        };
+        return button;
+    }
+
+    private async inspectSource(source?: FieldSource) {
+        const path = this.file.value.trim();
+        this.sourceFile = '';
+        this.choice.replaceChildren();
+        this.element('report-field-source-selection').hidden = true;
+        if (/\.xlsx$/i.test(path)) {
+            const inspected = await this.request<ReportInputs>({ action: 'report-inspect', inputs: path });
+            const choices: [string, string][] = (inspected.source_choices ?? []).map(({ title, selection }) => [JSON.stringify(selection), title]);
+            const selection = source?.sheet ? { sheet: source.sheet } : source?.table ? { table: source.table } : undefined;
+            options(this.choice, [['', 'Choose a source'], ...choices], selection ? JSON.stringify(selection) : '');
+            this.element('report-field-source-selection').hidden = false;
+        }
+        this.sourceFile = path;
+        this.changed();
+    }
+
+    async load(draft: ReportDraft) {
+        this.mappings.length = 0;
+        this.values.length = 0;
+        this.mappingRows.replaceChildren();
+        this.valueRows.replaceChildren();
+        this.mode.value = draft.field_source ? 'record' : 'entered';
+        this.file.value = draft.field_source?.file ?? '';
+        this.row.value = draft.field_source?.row?.toString() ?? '';
+        for (const [name, value] of Object.entries(draft.field_values ?? {})) this.addValue(name, value);
+        for (const field of draft.fields ?? []) {
+            this.addMapping(field.name ?? `${field.worksheet}!${field.cell}`, field.source ?? '', field.interpolate ? 'placeholders' : field.type ?? 'text', field.scale);
+        }
+        this.parent.open = !!draft.fields?.length;
+        this.showData();
+        await this.inspectSource(draft.field_source);
+    }
+
+    draft(): Pick<ReportDraft, 'fields' | 'field_values' | 'field_source'> {
+        if (!this.mappings.length) return {};
+        const fields = this.mappings.map(({ target, source, kind, scale }): FieldMapping => {
+            const address = target.value.trim();
+            const split = address.lastIndexOf('!');
+            const dest = split < 0 ? { name: address } : { worksheet: address.slice(0, split), cell: address.slice(split + 1) };
+            if (kind.value === 'placeholders') return { ...dest, interpolate: true };
+            return { ...dest, source: source.value.trim(), type: kind.value as ValueType,
+                scale: kind.value === 'decimal' ? scale ?? 2 : undefined };
+        });
+        if (this.mode.value === 'record') {
+            const selection = this.choice.value ? JSON.parse(this.choice.value) as WorksheetSource : {};
+            return { fields, field_source: { ...selection, file: this.file.value.trim(), row: this.row.value ? this.row.valueAsNumber : undefined } };
+        }
+        return { fields, field_values: Object.fromEntries(this.values.filter(({ key }) => key.value.trim())
+            .map(({ key, value }) => [key.value.trim(), value.value])) };
+    }
+
+    ready(draft: ReportDraft) {
+        if (!draft.fields?.length) return true;
+        if (draft.fields.some((field) => (!field.name && (!field.worksheet || !field.cell)) ||
+            (!field.interpolate && !field.source))) return false;
+        if (draft.field_source) {
+            const { file, sheet, table } = draft.field_source;
+            return this.row.validity.valid && !!file && file === this.sourceFile &&
+                (/\.csv$/i.test(file) || /\.xlsx$/i.test(file) && !!(sheet || table));
+        }
+        const keys = this.values.map(({ key }) => key.value.trim()).filter(Boolean);
+        return new Set(keys).size === keys.length &&
+            draft.fields.every((field) => field.interpolate || Object.hasOwn(draft.field_values ?? {}, field.source!));
+    }
+}
+
 export class WorkbookJobsPane {
     private readonly get = <T extends HTMLElement>(id: string) => node<T>(document, '#' + id);
     private readonly controls = this.get<HTMLFieldSetElement>('workbook-job-controls');
@@ -158,6 +348,7 @@ export class WorkbookJobsPane {
     private readonly keySource = this.get<HTMLSelectElement>('report-key-source');
     private readonly keyType = this.get<HTMLSelectElement>('report-key-type');
     private readonly reportFields = this.get('report-mappings');
+    private readonly templateFields: TemplateFieldsEditor;
     private metadata?: ReportInputs;
     private inspectedPath = '';
     private fields = new Map<string, { source: HTMLSelectElement; type: HTMLSelectElement; previous?: Mapping }>();
@@ -174,11 +365,14 @@ export class WorkbookJobsPane {
         private readonly request: WorkbookRequest,
         private readonly currentWorkbook: () => string,
         private readonly guard: (writing?: boolean) => Promise<() => Promise<void>>,
+        pickTemplateCell: () => Promise<{ target: string; text: string }>,
     ) {
+        this.templateFields = new TemplateFieldsEditor(this.request, (task) => this.work(task), pickTemplateCell,
+            () => this.choose('pick-data'), () => { this.showResults([]); this.buttons(); });
         this.mode.addEventListener('change', () => {
             this.resetPreview();
             this.showMode();
-            if (this.metadata) this.renderMappings(this.reportDraft());
+            this.renderMappings(this.reportDraft());
         });
         this.get('amount-job').addEventListener('input', () => {
             this.sides.forEach((side) => side.describe());
@@ -248,6 +442,7 @@ export class WorkbookJobsPane {
         this.root.hidden = !available;
         this.get('workbook-job-path-label').hidden = picker;
         this.get('report-pick-source').hidden = !picker;
+        this.templateFields.setVisible(this.mode.value === 'fill', picker);
         this.sides.forEach((side) => { side.pick.hidden = !picker; });
         if (!available) this.resetPreview();
     }
@@ -288,7 +483,10 @@ export class WorkbookJobsPane {
         const amounts = this.mode.value === 'amounts';
         this.get('amount-job').hidden = !amounts;
         this.get('report-job').hidden = amounts;
-        this.get('report-key').hidden = this.mode.value === 'fill';
+        const filling = this.mode.value === 'fill';
+        this.get('report-key').hidden = filling;
+        this.get('report-data-heading').textContent = filling ? 'Table data' : 'Data source';
+        this.templateFields.setVisible(filling, this.picker);
         this.buttons();
     }
 
@@ -435,6 +633,7 @@ export class WorkbookJobsPane {
         } else {
             this.mode.value = draft.mode;
             this.reportInputs.value = draft.inputs;
+            await this.templateFields.load(draft);
             await this.inspectReport(draft);
         }
         this.showMode();
@@ -460,14 +659,16 @@ export class WorkbookJobsPane {
         return {
             version: 1, kind: 'table_report', mode: mode === 'amounts' ? 'fill' : mode,
             inputs: this.reportInputs.value.trim(), table: this.reportTarget.value, key, values,
+            ...(mode === 'fill' ? this.templateFields.draft() : {}),
             workbook_input: this.reportSource.value ? JSON.parse(this.reportSource.value) as WorksheetSource : undefined,
         };
     }
 
     private reportReady() {
-        if (!this.metadata || this.inspectedPath !== this.reportInputs.value.trim()) return false;
         const draft = this.reportDraft();
-        return !!draft.table && draft.values.length > 0 &&
+        if (!this.templateFields.ready(draft)) return false;
+        if (!draft.table && draft.mode === 'fill') return !!draft.fields?.length;
+        return !!this.metadata && this.inspectedPath === draft.inputs && !!draft.table && draft.values.length > 0 &&
             (draft.mode === 'fill' || !!draft.key?.target && !!draft.key.source);
     }
 
@@ -511,7 +712,9 @@ export class WorkbookJobsPane {
         this.get('report-source-select').hidden = !choices.length;
         options(this.reportSource, [['', 'Choose a source'], ...choices], configured);
         const available = meta?.tables ?? [];
-        options(this.reportTarget, available.map((table) => [table.name, `${table.name} · ${table.sheet}`]), draft.table);
+        const tables: [string, string][] = available.map((table) => [table.name, `${table.name} · ${table.sheet}`]);
+        if (this.mode.value === 'fill') tables.unshift(['', 'No table']);
+        options(this.reportTarget, tables, draft.table);
         const table = available.find(({ name }) => name === this.reportTarget.value);
         const headers = names(meta?.headers ?? []);
         const keyColumns = headers.length ? table?.columns ?? [] : [];
@@ -551,7 +754,8 @@ export class WorkbookJobsPane {
 
     private async previewReport() {
         const preview = await this.request<ReportPreview>({ action: 'report-preview', draft: this.reportDraft() });
-        this.status.textContent = preview.result_rows !== undefined ? `${preview.result_rows} rows to fill · ${preview.changed_cells} mapped cells.` :
+        this.status.textContent = preview.result_rows !== undefined ? `${counted(preview.result_rows, 'table row')} · ${counted(preview.changed_cells, 'mapped cell')}.` :
+            preview.field_cells ? `${counted(preview.field_cells, 'template field')} to fill.` :
             `${preview.matched_rows} of ${preview.input_rows} rows matched · ${preview.unmatched.length} to review.`;
         const samples = preview.changes.slice(0, 8).map(({ sheet, cell, before, after }) =>
             `${sheet}!${cell} · ${before ? before + ' → ' : ''}${after || '(blank)'}`);
@@ -563,6 +767,6 @@ export class WorkbookJobsPane {
         const path = await this.choose('save-report-path');
         if (!path) return;
         const receipt = await this.request<CopyReceipt>({ action: 'report-copy', path, draft: this.reportDraft() });
-        this.status.textContent = `Verified ${counted(receipt.rows, 'row')} in ${receipt.output}`;
+        this.status.textContent = `Saved verified copy to ${receipt.output}`;
     }
 }

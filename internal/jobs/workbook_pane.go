@@ -92,7 +92,7 @@ func RunWorkbookPane(ctx context.Context, workbook string, payload json.RawMessa
 			return nil, err
 		}
 		spec.Base = workbook
-		if !filepath.IsAbs(spec.Inputs) {
+		if spec.Inputs != "" && !filepath.IsAbs(spec.Inputs) || spec.FieldSource != nil && !filepath.IsAbs(spec.FieldSource.File) {
 			return nil, fmt.Errorf("choose a local source file or folder")
 		}
 		draft, err := json.Marshal(spec)
@@ -103,7 +103,7 @@ func RunWorkbookPane(ctx context.Context, workbook string, payload json.RawMessa
 		case "report-preview":
 			return previewTableReport(ctx, draft, Options{})
 		case "report-save":
-			if _, _, err := planTableReport(ctx, draft, Options{}); err != nil {
+			if _, err := planTableReport(ctx, draft, Options{}); err != nil {
 				return nil, err
 			}
 			return nil, savePaneJob(ctx, request.Path, spec)
@@ -165,7 +165,13 @@ func openPaneJob(path string) (any, error) {
 		if spec.Version != 1 {
 			return nil, fmt.Errorf("choose a report job saved by this version of OfficeRoutines")
 		}
-		spec.Base, spec.Inputs = relativeTo(directory, spec.Base), relativeTo(directory, spec.Inputs)
+		spec.Base = relativeTo(directory, spec.Base)
+		if spec.Inputs != "" {
+			spec.Inputs = relativeTo(directory, spec.Inputs)
+		}
+		if spec.FieldSource != nil {
+			spec.FieldSource.File = relativeTo(directory, spec.FieldSource.File)
+		}
 		return spec, nil
 	default:
 		return nil, fmt.Errorf("choose a saved report or amount comparison")

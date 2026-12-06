@@ -139,10 +139,8 @@ func (book *Workbook) PlanTableFill(ctx context.Context, name, sheetName string,
 	if err != nil {
 		return nil, err
 	}
-	if err := fill.recalculate(); err != nil {
-		return nil, err
-	}
-	return fill, nil
+	fill.removed, err = book.planRecalculation(fill.parts)
+	return fill, err
 }
 
 func (fill *TableFill) lastRow() int { return fill.Bounds.LastRow + fill.Table.Totals }
@@ -345,8 +343,7 @@ func (fill *TableFill) checkComments(sheet worksheet) error {
 	return nil
 }
 
-func (fill *TableFill) recalculate() error {
-	book := fill.book
+func (book *Workbook) planRecalculation(parts map[string][]xmlEdit) (map[string]bool, error) {
 	var root xml.Name
 	applied := false
 	tail := []string{"oleSize", "customWorkbookViews", "pivotCaches", "smartTagPr", "smartTagTypes", "webPublishing", "fileRecoveryPr", "webPublishObjects", "extLst"}
@@ -380,33 +377,33 @@ func (fill *TableFill) recalculate() error {
 		return metadataEdit{before: xmlTag(tag, true)}
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	fill.parts[book.part] = edits
-	fill.removed = make(map[string]bool)
+	parts[book.part] = edits
+	removed := make(map[string]bool)
 	for _, link := range book.links {
 		if strings.HasSuffix(link.kind, "/calcChain") {
-			fill.removed[link.part] = true
+			removed[link.part] = true
 		}
 	}
-	if len(fill.removed) == 0 {
-		return nil
+	if len(removed) == 0 {
+		return removed, nil
 	}
 	rels := path.Join(path.Dir(book.part), "_rels", path.Base(book.part)+".rels")
-	fill.parts[rels], err = editMetadata(book.doc.parts[rels], func(token xml.Token, depth int) metadataEdit {
+	parts[rels], err = editMetadata(book.doc.parts[rels], func(token xml.Token, depth int) metadataEdit {
 		start, ok := token.(xml.StartElement)
 		return metadataEdit{remove: ok && depth == 1 && start.Name.Local == "Relationship" &&
 			strings.HasSuffix(attribute(start, "", "Type"), "/calcChain")}
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	fill.parts["[Content_Types].xml"], err = editMetadata(book.doc.parts["[Content_Types].xml"], func(token xml.Token, depth int) metadataEdit {
+	parts["[Content_Types].xml"], err = editMetadata(book.doc.parts["[Content_Types].xml"], func(token xml.Token, depth int) metadataEdit {
 		start, ok := token.(xml.StartElement)
 		return metadataEdit{remove: ok && depth == 1 && start.Name.Local == "Override" &&
-			fill.removed[strings.TrimPrefix(attribute(start, "", "PartName"), "/")]}
+			removed[strings.TrimPrefix(attribute(start, "", "PartName"), "/")]}
 	})
-	return err
+	return removed, err
 }
 
 func (fill *TableFill) Write(ctx context.Context, destination string, area *staging.Area) error {
@@ -418,10 +415,10 @@ func (fill *TableFill) Write(ctx context.Context, destination string, area *stag
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	return fill.verify(ctx, destination, area)
+	return fill.Verify(ctx, destination, area)
 }
 
-func (fill *TableFill) verify(ctx context.Context, destination string, area *staging.Area) error {
+func (fill *TableFill) Verify(ctx context.Context, destination string, area *staging.Area) error {
 	file, err := os.Open(destination)
 	if err != nil {
 		return err

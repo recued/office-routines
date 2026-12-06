@@ -97,8 +97,44 @@
                     </details>
                 </div>
                 <div id="report-job" class="workbook-controls" hidden>
+                    <details id="report-template-fields" class="card inline-details" hidden>
+                        <summary>Template fields</summary>
+                        <div class="stack">
+                            <div class="button-row">
+                                <button id="report-add-selected-field" type="button">Add selected cell</button>
+                                <button id="report-add-field" type="button">Add a cell by name</button>
+                            </div>
+                            <div id="report-field-mappings" class="stack"></div>
+                            <div id="report-field-data" class="stack" hidden>
+                                <label class="field">Fill fields from
+                                    <select id="report-field-source-mode">
+                                        <option value="entered">Entered values</option>
+                                        <option value="record">One row from a file</option>
+                                    </select>
+                                </label>
+                                <div id="report-entered-values" class="stack">
+                                    <div id="report-field-values" class="stack"></div>
+                                    <button id="report-add-value" type="button">Add input value</button>
+                                </div>
+                                <div id="report-field-record" class="stack" hidden>
+                                    <div class="button-row">
+                                        <button id="report-pick-field-source" type="button" hidden>Choose CSV or Excel file</button>
+                                    </div>
+                                    <label class="field">Field data file
+                                        <input id="report-field-source-path" type="text" autocomplete="off">
+                                    </label>
+                                    <label id="report-field-source-selection" class="field" hidden>Worksheet or table
+                                        <select id="report-field-source-choice"></select>
+                                    </label>
+                                    <label class="field">Source row
+                                        <input id="report-field-source-row" type="number" min="2" step="1" placeholder="Leave blank for a single data row">
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
                     <div class="card stack">
-                        <h2>Data source</h2>
+                        <h2 id="report-data-heading">Data source</h2>
                         <div class="source-heading">
                             <p id="report-source-file" class="source-file"></p>
                             <button id="report-pick-source" type="button" hidden>Choose data source</button>

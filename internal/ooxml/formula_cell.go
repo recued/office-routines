@@ -11,6 +11,14 @@ import (
 
 // ScalarFormulaTargets checks the destinations in one worksheet scan.
 func (book *Workbook) ScalarFormulaTargets(ctx context.Context, name string, addresses []string, area *staging.Area) (map[string]ExcelCell, error) {
+	return book.scalarTargets(ctx, name, addresses, area, "SUM destination", false)
+}
+
+func (book *Workbook) ScalarValueTargets(ctx context.Context, name string, addresses []string, area *staging.Area) (map[string]ExcelCell, error) {
+	return book.scalarTargets(ctx, name, addresses, area, "template field", true)
+}
+
+func (book *Workbook) scalarTargets(ctx context.Context, name string, addresses []string, area *staging.Area, label string, mergeAnchor bool) (map[string]ExcelCell, error) {
 	targets := make([]ExcelTableBounds, len(addresses))
 	rows := make(map[int]map[int]string)
 	for i, address := range addresses {
@@ -24,14 +32,14 @@ func (book *Workbook) ScalarFormulaTargets(ctx context.Context, name string, add
 		}
 		rows[row][col] = address
 	}
-	check := func(reference, kind string) error {
+	check := func(reference, kind string, allowAnchor bool) error {
 		bounds, err := (ExcelTable{Range: reference}).Bounds()
 		if err != nil {
 			return err
 		}
 		for i, target := range targets {
-			if overlaps(bounds, target) {
-				return fmt.Errorf("the SUM destination %s is inside %s %s", addresses[i], kind, reference)
+			if overlaps(bounds, target) && (!allowAnchor || target.FirstRow != bounds.FirstRow || target.FirstColumn != bounds.FirstColumn) {
+				return fmt.Errorf("the %s %s is inside %s %s", label, addresses[i], kind, reference)
 			}
 		}
 		return nil
@@ -45,7 +53,7 @@ func (book *Workbook) ScalarFormulaTargets(ctx context.Context, name string, add
 		return nil, err
 	}
 	for _, table := range tables {
-		if err := check(table.Range, "a table at"); err != nil {
+		if err := check(table.Range, "a table at", false); err != nil {
 			return nil, err
 		}
 	}
@@ -53,7 +61,7 @@ func (book *Workbook) ScalarFormulaTargets(ctx context.Context, name string, add
 	err = book.scanRows(ctx, sheet.name, func(record excelRow) error {
 		for _, item := range record.Cells {
 			if item.Formula != nil && item.Formula.Ref != "" {
-				if err := check(item.Formula.Ref, "a formula range at"); err != nil {
+				if err := check(item.Formula.Ref, "a formula range at", false); err != nil {
 					return err
 				}
 			}
@@ -67,14 +75,14 @@ func (book *Workbook) ScalarFormulaTargets(ctx context.Context, name string, add
 				cells[address] = value
 			}
 		})
-	}, func(ref string) error { return check(ref, "a merged region at") })
+	}, func(ref string) error { return check(ref, "a merged region at", mergeAnchor) })
 	if err != nil {
 		return nil, err
 	}
 	for _, address := range addresses {
 		cell := cells[address]
-		if cell.ValueMetadata != 0 || cell.FormulaType == "array" || cell.FormulaType == "shared" || cell.FormulaType == "dataTable" {
-			return nil, fmt.Errorf("the SUM destination %s is part of a multi-cell formula or contains rich data", address)
+		if cell.CellMetadata != 0 || cell.ValueMetadata != 0 || cell.FormulaType == "array" || cell.FormulaType == "shared" || cell.FormulaType == "dataTable" {
+			return nil, fmt.Errorf("the %s %s is part of a multi-cell formula or contains rich data", label, address)
 		}
 	}
 	return cells, nil

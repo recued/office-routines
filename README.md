@@ -149,6 +149,7 @@ then preview how it will apply to another document.
 
 | Task | Where to start |
 | --- | --- |
+| Fill an Excel form, such as an invoice with customer fields and line items | [Excel template fields](docs/live-excel.md#fill-template-fields) |
 | Refresh an Excel report from a new export or fill a report template | [Reports and templates](docs/macos-release.md#refresh-a-report-or-create-one-from-a-template) |
 | Highlight amounts that need review across sheets or workbooks | [Compare amounts](docs/macos-release.md#compare-two-amount-columns) |
 | Fill Word templates, generate slides, or refresh a PowerPoint chart | [Word and PowerPoint jobs](docs/live-documents.md#fill-a-word-template-or-populate-a-deck) |

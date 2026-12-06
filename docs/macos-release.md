@@ -165,6 +165,9 @@ cells and requests formula recalculation when the result opens.
 
 Save the mapping to run future batches through the Mac app, CLI, or MCP.
 Saved fill jobs use `"mode": "fill"` and map each input field in `values`.
+For invoice headers and other cells outside the table, add [template fields
+in the Excel pane](live-excel.md#fill-template-fields). Run that saved job
+from the pane, CLI, or MCP.
 
 ## Compare two amount columns
 
@@ -227,10 +230,10 @@ writes the commit, source digest, artifact checksum, and notarization
 receipts. [Apple's notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ```sh
-git checkout --detach v0.1.0-rc.21
+git checkout --detach v0.1.0-rc.22
 OFRT_CODESIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 OFRT_NOTARY_PROFILE='your-keychain-profile' \
-/bin/bash macos/build.sh 0.1.0-rc.21
+/bin/bash macos/build.sh 0.1.0-rc.22
 ```
 
 The optional second argument chooses a new output directory. The package can

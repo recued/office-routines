@@ -42,6 +42,10 @@ private struct ReportWorkbookInput: Codable, Hashable {
 }
 
 private struct ReportJob: Codable, Equatable {
+    private struct TemplateField: Decodable {
+        let name: String?
+    }
+
     var version = 1
     var kind = "table_report"
     var mode: ReportMode = .refresh
@@ -55,10 +59,15 @@ private struct ReportJob: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case version, kind, mode, base, inputs, workbook_input, table, key, values
     }
+    private enum TemplateKeys: String, CodingKey { case fields }
 
     init() {}
 
     init(from decoder: Decoder) throws {
+        let template = try decoder.container(keyedBy: TemplateKeys.self)
+        if let mappings = try template.decodeIfPresent([TemplateField].self, forKey: .fields), !mappings.isEmpty {
+            throw ReportCommandError("Open this field mapping job from the OfficeRoutines pane in Excel, or run it with ofrt job run.")
+        }
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         version = try fields.decode(Int.self, forKey: .version)
         kind = try fields.decode(String.self, forKey: .kind)
@@ -74,6 +83,7 @@ private struct ReportJob: Codable, Equatable {
             key = try fields.decodeIfPresent(ReportMapping.self, forKey: .key)
         }
     }
+
 
     var keyMapping: ReportMapping {
         get { key ?? ReportMapping() }

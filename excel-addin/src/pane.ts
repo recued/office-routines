@@ -285,7 +285,7 @@ function updateControls() {
         alias.value.trim() === savedAlias;
     recipePane.setConnected(connected && officeApp === 'excel', link?.picker === true);
     if (officeApp === 'excel' && link?.workbookJobs && !workbookJobs) {
-        workbookJobs = new WorkbookJobsPane(jobsPanel, requestWorkbookJob, () => link?.workbook ?? '', guardWorkbookJob);
+        workbookJobs = new WorkbookJobsPane(jobsPanel, requestWorkbookJob, () => link?.workbook ?? '', guardWorkbookJob, () => adapter.pickTemplateCell());
     }
     workbookJobs?.connection(link?.workbookJobs === true, link?.picker === true);
     documentPane?.connection(connected, link?.picker === true);

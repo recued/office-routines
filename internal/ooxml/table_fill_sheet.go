@@ -239,38 +239,47 @@ func (fill *TableFill) cellsXML(prefix string, number int) string {
 		return ""
 	}
 	var result strings.Builder
-	element := func(local string) string { return qualified(xml.Name{Space: prefix, Local: local}) }
 	for i, cell := range fill.rows[index] {
 		if cell.Formula == nil && cell.Type == "" && cell.Style == 0 {
 			continue
 		}
 		address, _ := excelize.CoordinatesToCellName(fill.Bounds.FirstColumn+i, number)
-		_, _ = fmt.Fprintf(&result, "<%s r=\"%s\"", element("c"), address)
-		if cell.Style != 0 {
-			_, _ = fmt.Fprintf(&result, " s=\"%d\"", cell.Style)
-		}
-		if cell.Type != "" {
-			_, _ = fmt.Fprintf(&result, " t=\"%s\"", cell.Type)
-		}
-		result.WriteByte('>')
-		switch {
-		case cell.Formula != nil:
-			name := element("f")
-			result.WriteString("<" + name + ">")
-			_ = xml.EscapeText(&result, []byte(*cell.Formula))
-			result.WriteString("</" + name + ">")
-		case cell.Type == "inlineStr":
-			inline, text := element("is"), element("t")
-			result.WriteString("<" + inline + "><" + text + " xml:space=\"preserve\">")
-			_ = xml.EscapeText(&result, []byte(EncodeExcelText(cell.Value)))
-			result.WriteString("</" + text + "></" + inline + ">")
-		case cell.Type != "":
-			name := element("v")
-			result.WriteString("<" + name + ">")
-			_ = xml.EscapeText(&result, []byte(cell.Value))
-			result.WriteString("</" + name + ">")
-		}
-		result.WriteString("</" + element("c") + ">")
+		writeExcelCell(&result, prefix, address, cell)
 	}
 	return result.String()
+}
+
+func writeExcelCell(result *strings.Builder, prefix, address string, cell ExcelCell) {
+	element := func(local string) string { return qualified(xml.Name{Space: prefix, Local: local}) }
+	_, _ = fmt.Fprintf(result, "<%s r=\"%s\"", element("c"), address)
+	if cell.Style != 0 {
+		_, _ = fmt.Fprintf(result, " s=\"%d\"", cell.Style)
+	}
+	if cell.Type != "" {
+		_, _ = fmt.Fprintf(result, " t=\"%s\"", cell.Type)
+	}
+	result.WriteByte('>')
+	writeExcelCellValue(result, prefix, cell)
+	result.WriteString("</" + element("c") + ">")
+}
+
+func writeExcelCellValue(result *strings.Builder, prefix string, cell ExcelCell) {
+	element := func(local string) string { return qualified(xml.Name{Space: prefix, Local: local}) }
+	switch {
+	case cell.Formula != nil:
+		name := element("f")
+		result.WriteString("<" + name + ">")
+		_ = xml.EscapeText(result, []byte(*cell.Formula))
+		result.WriteString("</" + name + ">")
+	case cell.Type == "inlineStr":
+		inline, text := element("is"), element("t")
+		result.WriteString("<" + inline + "><" + text + " xml:space=\"preserve\">")
+		_ = xml.EscapeText(result, []byte(EncodeExcelText(cell.Value)))
+		result.WriteString("</" + text + "></" + inline + ">")
+	case cell.Type != "":
+		name := element("v")
+		result.WriteString("<" + name + ">")
+		_ = xml.EscapeText(result, []byte(cell.Value))
+		result.WriteString("</" + name + ">")
+	}
 }

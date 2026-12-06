@@ -152,6 +152,67 @@ and the destination table. Map the source columns, preview, and select
 **Create verified copy**. You can rerun the saved job with Excel closed.
 [Run a report job from the Mac app or CLI](macos-release.md#refresh-a-report-or-create-one-from-a-template)
 
+### Fill template fields
+
+Save a local XLSX template, then open **Jobs → Fill template from data →
+Template fields**. Use **Add selected cell** to map a cell or **Add a cell
+by name** to use a workbook-scoped name such as `CustomerName`. A mapped
+cell accepts text, numbers, dates, or true and false. Format currency and
+date cells in the template so Excel displays them as intended.
+
+To fill a caption such as `Invoice for {{customer}}`, select the text
+cell and choose **Replace {{placeholders}}**. Use the same input name
+for the customer cell and caption to fill both from one value. Only the
+selected cells receive substitutions, and OfficeRoutines keeps their
+cell formatting.
+
+1. Choose **Entered values** or **One row from a file**. For a CSV or
+   a saved XLSX worksheet or table, use the column headers as input
+   names. Choose a worksheet row number or CSV record number, counting
+   headers as row 1 for a CSV. Leave it blank when the source has one
+   data row.
+2. To include line items, choose **Table data** and map the destination
+   table columns.
+3. Select **Preview**, check the cells and any table, and select
+   **Create verified copy** to save a new workbook.
+
+**Save job** keeps the mappings and any entered values for reuse.
+Reopen it from the Excel pane to change the values or run the job with
+Office closed from the CLI or MCP. [Run an Excel template job](#run-a-saved-field-job)
+
+#### Run a saved field job
+
+```sh
+ofrt job report preview invoice.job.json
+ofrt job run --output ./Invoice-1042.xlsx invoice.job.json
+```
+
+For example, a template with a named cell `CustomerName`, a currency
+cell at `Invoice!F7`, and `Invoice for {{customer}}` at `Invoice!B1`
+can use this job.
+
+```json
+{
+  "version": 1,
+  "kind": "table_report",
+  "mode": "fill",
+  "base": "InvoiceTemplate.xlsx",
+  "fields": [
+    {"source": "customer", "name": "CustomerName"},
+    {"source": "amount_due", "worksheet": "Invoice", "cell": "F7", "type": "decimal", "scale": 2},
+    {"worksheet": "Invoice", "cell": "B1", "interpolate": true}
+  ],
+  "field_values": {"customer": "Acme Ltd", "amount_due": "125.50"}
+}
+```
+
+Use strings for entered values so IDs and decimal amounts retain their
+original digits. Set `field_source` in place of `field_values` to read
+one record, for example `{"file":"customers.xlsx","table":"Customers","row":5}`.
+Pass `--inputs` to replace the source of a field-only job. When the job
+also fills a table, `--inputs` replaces the table's source and
+`field_source` selects the header record. [MCP job runner](mcp.md#discover-and-run-routines)
+
 ## Record and replay edits
 
 ### Write a total

@@ -809,21 +809,36 @@ export class WorkbookAdapter {
         });
     }
 
+    private async selectedCell(context: Excel.RequestContext, noun = 'cell'): Promise<Excel.Range> {
+        const areas = context.workbook.getSelectedRanges().areas;
+        areas.load({ address: true, rowCount: true, columnCount: true, worksheet: { name: true } });
+        await context.sync();
+        const [range] = areas.items;
+        if (areas.items.length !== 1 || range.rowCount !== 1 || range.columnCount !== 1) {
+            throw new Error(`Select one ${noun} in Excel.`);
+        }
+        return range;
+    }
+
     async pickTotalCell(): Promise<ExcelCellRef> {
         return Excel.run(async (context) => {
-            const areas = context.workbook.getSelectedRanges().areas;
-            areas.load({ address: true, rowCount: true, columnCount: true, worksheet: { name: true } });
-            await context.sync();
-            const [range] = areas.items;
-            if (areas.items.length !== 1 || range.rowCount !== 1 || range.columnCount !== 1) {
-                throw new Error('Select one result cell in Excel.');
-            }
+            const range = await this.selectedCell(context, 'result cell');
             if (supportsRecipeSum()) {
                 const check = sumDestinationChecks(range);
                 await context.sync();
                 check();
             }
             return { worksheet: range.worksheet.name, cell: rangeAddress(range).replaceAll('$', '') };
+        });
+    }
+
+    async pickTemplateCell(): Promise<{ target: string; text: string }> {
+        return Excel.run(async (context) => {
+            const range = await this.selectedCell(context);
+            range.load('values');
+            await context.sync();
+            const value = range.values[0]?.[0];
+            return { target: `${range.worksheet.name}!${rangeAddress(range)}`, text: typeof value === 'string' ? value : '' };
         });
     }
 

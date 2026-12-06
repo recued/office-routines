@@ -22,16 +22,24 @@ const (
 )
 
 type tableReportSpec struct {
-	Version       int                  `json:"version"`
-	Kind          string               `json:"kind"`
-	Mode          string               `json:"mode"`
-	Base          string               `json:"base"`
-	Inputs        string               `json:"inputs"`
-	WorkbookInput *ReportWorkbookInput `json:"workbook_input,omitempty"`
-	Output        string               `json:"output,omitempty"`
-	Table         string               `json:"table"`
-	Key           reportMapping        `json:"key"`
-	Values        []reportMapping      `json:"values"`
+	Version       int                      `json:"version"`
+	Kind          string                   `json:"kind"`
+	Mode          string                   `json:"mode"`
+	Base          string                   `json:"base"`
+	Inputs        string                   `json:"inputs"`
+	WorkbookInput *ReportWorkbookInput     `json:"workbook_input,omitempty"`
+	Output        string                   `json:"output,omitempty"`
+	Table         string                   `json:"table"`
+	Key           reportMapping            `json:"key"`
+	Values        []reportMapping          `json:"values"`
+	Fields        []pipeline.WorkbookField `json:"fields,omitempty"`
+	FieldValues   map[string]string        `json:"field_values,omitempty"`
+	FieldSource   *reportFieldSource       `json:"field_source,omitempty"`
+}
+
+type reportFieldSource struct {
+	documentSource
+	Row int `json:"row,omitempty"`
 }
 
 type reportMapping struct {
@@ -80,9 +88,6 @@ func InspectTableReport(ctx context.Context, inputs, workbook string, selection 
 	err = withReportWorkbook(ctx, workbook, func(book *ooxml.Workbook) error {
 		var err error
 		result.Tables, err = book.TableHeadings()
-		if err == nil && len(result.Tables) == 0 {
-			return fmt.Errorf("choose a workbook with a named Excel table")
-		}
 		return err
 	})
 	return result, err
@@ -270,40 +275,116 @@ func reportCSVFiles(ctx context.Context, directory string) ([]pipeline.Input, er
 	return files, nil
 }
 
-func planTableReport(ctx context.Context, payload []byte, options Options) (pipeline.Spec, string, error) {
+type plannedTableReport struct {
+	base, inputs string
+	pipeline     *pipeline.Spec
+	fields       *pipeline.WorkbookFields
+	fieldInput   os.FileInfo
+}
+
+func (plan plannedTableReport) checkFieldInput() error {
+	if plan.fieldInput == nil {
+		return nil
+	}
+	current, err := os.Stat(plan.fields.Source.Path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(plan.fieldInput, current) || plan.fieldInput.Size() != current.Size() ||
+		!plan.fieldInput.ModTime().Equal(current.ModTime()) {
+		return fmt.Errorf("the field source changed while filling the table and fields")
+	}
+	return nil
+}
+
+func planTableReport(ctx context.Context, payload []byte, options Options) (plan plannedTableReport, err error) {
 	var spec tableReportSpec
 	if err := decodeSpec(payload, &spec); err != nil {
-		return pipeline.Spec{}, "", err
+		return plan, err
 	}
 	fill := spec.Mode == "fill"
 	if spec.Version != 1 || spec.Kind != tableReportKind || (!fill && spec.Mode != "refresh" && spec.Mode != "template") {
-		return pipeline.Spec{}, "", fmt.Errorf("choose a version 1 report job in existing-report, template, or fill mode")
+		return plan, fmt.Errorf("choose a version 1 report job in existing-report, template, or fill mode")
 	}
-	if strings.TrimSpace(spec.Base) == "" || strings.TrimSpace(spec.Table) == "" || len(spec.Values) == 0 {
-		return pipeline.Spec{}, "", fmt.Errorf("a report job needs a base workbook, named table, and at least one value mapping")
+	hasFields := len(spec.Fields) > 0
+	hasTable := spec.Table != "" || len(spec.Values) > 0
+	if strings.TrimSpace(spec.Base) == "" || !hasTable && !hasFields ||
+		hasTable && (strings.TrimSpace(spec.Table) == "" || len(spec.Values) == 0) {
+		return plan, fmt.Errorf("choose a base workbook and map a named table or template fields")
+	}
+	if hasFields && !fill || !hasFields && (spec.FieldSource != nil || spec.FieldValues != nil) {
+		return plan, fmt.Errorf("field values require template field mappings in fill mode")
 	}
 	jobDirectory := filepath.Dir(options.JobPath)
-	base := relativeTo(jobDirectory, spec.Base)
+	plan.base = relativeTo(jobDirectory, spec.Base)
 	if options.ReportPath != "" {
 		if spec.Mode != "refresh" {
-			return pipeline.Spec{}, "", fmt.Errorf("only existing-report jobs accept a replacement report")
+			return plan, fmt.Errorf("only existing-report jobs accept a replacement report")
 		}
-		base = options.ReportPath
+		plan.base = options.ReportPath
 	}
-	base, err := filepath.Abs(base)
+	if err := requireExtension(plan.base, ".xlsx"); err != nil {
+		return plan, err
+	}
+	plan.base, err = filepath.Abs(plan.base)
 	if err != nil {
-		return pipeline.Spec{}, "", err
+		return plan, err
 	}
-	inputs := options.InputDirectory
-	if inputs == "" {
+	if hasFields {
+		plan.fields = &pipeline.WorkbookFields{Mappings: spec.Fields, Values: spec.FieldValues}
+		if spec.FieldSource != nil {
+			if spec.FieldValues != nil || spec.FieldSource.Row < 0 {
+				return plan, fmt.Errorf("choose entered field values or a source record with a valid row")
+			}
+			source := spec.FieldSource.documentSource
+			if !hasTable && options.InputDirectory != "" {
+				source.File, err = filepath.Abs(options.InputDirectory)
+				if err != nil {
+					return plan, err
+				}
+			}
+			selection, err := source.selection(jobDirectory)
+			if err != nil {
+				return plan, err
+			}
+			selection.Path, err = filepath.Abs(selection.Path)
+			if err != nil {
+				return plan, err
+			}
+			plan.fields.Source, plan.fields.Row = selection, spec.FieldSource.Row
+			if hasTable {
+				// A workbook may supply both the header record and the table.
+				// Check the header file across both reads before publishing.
+				resolved, err := filescope.Source(ctx, selection.Path)
+				if err != nil {
+					return plan, err
+				}
+				plan.fields.Source.Path, err = data.CanonicalPath(resolved)
+				if err != nil {
+					return plan, err
+				}
+				plan.fieldInput, err = os.Stat(plan.fields.Source.Path)
+				if err != nil {
+					return plan, err
+				}
+			}
+		} else if !hasTable && options.InputDirectory != "" {
+			return plan, fmt.Errorf("a replacement source requires a field source file in the job")
+		}
+	}
+	if !hasTable {
+		return plan, nil
+	}
+	input := options.InputDirectory
+	if input == "" {
 		if strings.TrimSpace(spec.Inputs) == "" {
-			return pipeline.Spec{}, "", fmt.Errorf("choose a CSV folder or XLSX source workbook")
+			return plan, fmt.Errorf("choose a CSV folder or XLSX source workbook")
 		}
-		inputs = relativeTo(jobDirectory, spec.Inputs)
+		input = relativeTo(jobDirectory, spec.Inputs)
 	}
-	directory, files, err := reportInputs(ctx, inputs, spec.WorkbookInput)
+	directory, files, err := reportInputs(ctx, input, spec.WorkbookInput)
 	if err != nil {
-		return pipeline.Spec{}, "", err
+		return plan, err
 	}
 	mappings := spec.Values
 	var keys []string
@@ -316,7 +397,7 @@ func planTableReport(ctx context.Context, payload []byte, options Options) (pipe
 	targetHeaders := make(map[string]string, len(mappings))
 	for i, mapping := range mappings {
 		if strings.TrimSpace(mapping.Source) == "" || strings.TrimSpace(mapping.Target) == "" {
-			return pipeline.Spec{}, "", fmt.Errorf("each report mapping needs a source and target header")
+			return plan, fmt.Errorf("each report mapping needs a source and target header")
 		}
 		name := fmt.Sprintf("column_%d", i)
 		columns[i] = pipeline.Column{Name: name, Type: mapping.Type, Scale: mapping.Scale, Nullable: fill || i > 0}
@@ -325,13 +406,15 @@ func planTableReport(ctx context.Context, payload []byte, options Options) (pipe
 	for i := range files {
 		files[i].Columns = sourceHeaders
 	}
-	return pipeline.Spec{
+	plan.inputs = directory
+	plan.pipeline = &pipeline.Spec{
 		Version: 1, Kind: "pipeline",
 		Sources: []pipeline.Source{{Name: "data", Columns: columns, Files: files}},
 		Outputs: []pipeline.Output{{Table: "data", File: tableReportFile, Update: &pipeline.WorkbookTarget{
-			Path: base, Table: spec.Table, Keys: keys, Columns: targetHeaders, Fill: fill,
+			Path: plan.base, Table: spec.Table, Keys: keys, Columns: targetHeaders, Fill: fill, Fields: plan.fields,
 		}}},
-	}, directory, nil
+	}
+	return plan, nil
 }
 
 func reportInputs(ctx context.Context, path string, workbook *ReportWorkbookInput) (root string, files []pipeline.Input, err error) {
@@ -361,24 +444,41 @@ func PreviewTableReport(ctx context.Context, options Options) (pipeline.Workbook
 }
 
 func previewTableReport(ctx context.Context, payload []byte, options Options) (pipeline.WorkbookPreview, error) {
-	spec, inputs, err := planTableReport(ctx, payload, options)
+	plan, err := planTableReport(ctx, payload, options)
 	if err != nil {
 		return pipeline.WorkbookPreview{}, err
 	}
-	return pipeline.PreviewWorkbookUpdate(ctx, &data.Reader{}, spec, inputs)
+	reader := &data.Reader{}
+	if plan.pipeline != nil {
+		preview, err := pipeline.PreviewWorkbookUpdate(ctx, reader, *plan.pipeline, plan.inputs)
+		if err != nil {
+			return preview, err
+		}
+		return preview, plan.checkFieldInput()
+	}
+	preview := pipeline.WorkbookPreview{Changes: []pipeline.WorkbookCellDiff{}, Unmatched: []pipeline.PreviewRow{}}
+	_, err = pipeline.FillWorkbookFields(ctx, reader, plan.base, "", *plan.fields, &preview)
+	return preview, err
 }
 
 func runTableReport(ctx context.Context, reader *data.Reader, payload []byte, options Options, output string) (result pipeline.Result, err error) {
 	if err := requireExtension(output, ".xlsx"); err != nil {
 		return result, err
 	}
-	spec, inputs, err := planTableReport(ctx, payload, options)
+	plan, err := planTableReport(ctx, payload, options)
 	if err != nil {
 		return result, err
 	}
 	err = publishStaged(ctx, output, tableReportFile, func(stage string) error {
-		result, err = pipeline.Run(ctx, reader, spec, inputs, stage)
-		return err
+		if plan.pipeline != nil {
+			result, err = pipeline.Run(ctx, reader, *plan.pipeline, plan.inputs, stage)
+		} else {
+			result, err = pipeline.FillWorkbookFields(ctx, reader, plan.base, filepath.Join(stage, tableReportFile), *plan.fields, nil)
+		}
+		if err != nil {
+			return err
+		}
+		return plan.checkFieldInput()
 	})
 	return result, err
 }

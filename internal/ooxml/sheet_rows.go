@@ -127,6 +127,7 @@ type serializedCell struct {
 	Address       string        `xml:"r,attr"`
 	Type          string        `xml:"t,attr"`
 	Style         int           `xml:"s,attr"`
+	CellMetadata  int           `xml:"cm,attr"`
 	ValueMetadata int           `xml:"vm,attr"`
 	Value         string        `xml:"v"`
 	Inline        *excelText    `xml:"is"`
@@ -143,6 +144,7 @@ type ExcelCell struct {
 	Value         string
 	Type          string
 	Style         int
+	CellMetadata  int
 	ValueMetadata int
 	Formula       *string
 	FormulaType   string
@@ -290,7 +292,7 @@ func (book *Workbook) rowCells(ctx context.Context, row excelRow, area *staging.
 		if bytes > staging.RecordBytes {
 			return fmt.Errorf("expanded Excel row exceeds %d bytes", staging.RecordBytes)
 		}
-		result := ExcelCell{Value: value, Type: cell.Type, Style: cell.Style, ValueMetadata: cell.ValueMetadata}
+		result := ExcelCell{Value: value, Type: cell.Type, Style: cell.Style, CellMetadata: cell.CellMetadata, ValueMetadata: cell.ValueMetadata}
 		if cell.Formula != nil {
 			result.Formula = &cell.Formula.Text
 			result.FormulaType, result.FormulaRef = cell.Formula.Type, cell.Formula.Ref

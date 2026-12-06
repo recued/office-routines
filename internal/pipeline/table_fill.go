@@ -3,12 +3,10 @@ package pipeline
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/xuri/excelize/v2"
 
-	"officeroutines/internal/filescope"
 	"officeroutines/internal/ooxml"
 )
 
@@ -74,32 +72,24 @@ func (run *engine) fillWorkbook(ctx context.Context, table relation, root, stage
 	if !filepath.IsAbs(base) {
 		base = filepath.Join(root, base)
 	}
-	base, err = filescope.Source(ctx, base)
-	if err != nil {
-		return 0, err
-	}
-	info, err := os.Stat(base)
-	if err != nil {
-		return 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("the template must be a saved XLSX file")
-	}
-	file, err := os.Open(base)
-	if err != nil {
-		return 0, err
-	}
-	defer file.Close()
-	book, err := ooxml.OpenWorkbook(file, info.Size())
-	if err != nil {
-		return 0, err
-	}
-	defer book.Close()
-	fill, err := book.PlanTableFill(ctx, target.Table, target.Sheet, headers, rows, run.store.area, maxWorkbookPatchCells)
-	if err != nil {
-		return 0, err
-	}
-	if preview != nil {
+	err = withFillTemplate(ctx, base, func(book *ooxml.Workbook) error {
+		var fields []ooxml.WorkbookFieldEdit
+		if target.Fields != nil {
+			fields, err = target.Fields.plan(ctx, book, run.reader, run.store.area, preview)
+			if err != nil {
+				return err
+			}
+		}
+		fill, err := book.PlanTableFill(ctx, target.Table, target.Sheet, headers, rows, run.store.area, maxWorkbookPatchCells)
+		if err != nil {
+			return err
+		}
+		if err := checkFieldTableOverlap(fill, fields); err != nil {
+			return err
+		}
+		if preview == nil {
+			return writeWorkbookFill(ctx, fill, fields, filepath.Join(stage, output.File), run.store.area)
+		}
 		previous, result := fill.PreviousRows, len(rows)
 		preview.PreviousRows, preview.ResultRows = &previous, &result
 		preview.InputRows = result
@@ -109,15 +99,7 @@ func (run *engine) fillWorkbook(ctx context.Context, table relation, root, stage
 				preview.addChange(origins[i], fill.Table.Sheet, address, "", value.Value)
 			}
 		}
-	} else if err := fill.Write(ctx, filepath.Join(stage, output.File), run.store.area); err != nil {
-		return 0, err
-	}
-	current, err := os.Stat(base)
-	if err != nil {
-		return 0, err
-	}
-	if !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
-		return 0, fmt.Errorf("the template changed during the fill")
-	}
-	return len(rows), nil
+		return nil
+	})
+	return len(rows), err
 }
