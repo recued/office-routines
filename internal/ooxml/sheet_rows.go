@@ -162,7 +162,7 @@ func (book *Workbook) Rows(ctx context.Context, name string, area *staging.Area,
 			return err
 		}
 		return visit(row.Index, values)
-	})
+	}, nil)
 }
 
 // Cells streams saved values along with the cell type, style, and formula.
@@ -176,10 +176,10 @@ func (book *Workbook) Cells(ctx context.Context, name string, area *staging.Area
 			return err
 		}
 		return visit(row.Index, values)
-	})
+	}, nil)
 }
 
-func (book *Workbook) scanRows(ctx context.Context, name string, visit func(excelRow) error) error {
+func (book *Workbook) scanRows(ctx context.Context, name string, visit func(excelRow) error, merge func(string) error) error {
 	sheet, err := book.worksheet(name)
 	if err != nil {
 		return err
@@ -208,6 +208,16 @@ func (book *Workbook) scanRows(ctx context.Context, name string, visit func(exce
 			switch element.Name.Local {
 			case "sheetData":
 				sheetData = true
+			case "mergeCell":
+				if merge != nil {
+					for _, attr := range element.Attr {
+						if attr.Name.Local == "ref" {
+							if err := merge(attr.Value); err != nil {
+								return err
+							}
+						}
+					}
+				}
 			case "row":
 				if !sheetData {
 					continue

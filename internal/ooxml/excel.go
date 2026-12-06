@@ -90,6 +90,7 @@ type Workbook struct {
 	links      relationships
 	images     *excelImageIndex
 	sheets     []worksheet
+	names      []definedName
 	tables     map[string][]tableDefinition
 	sharedPart string
 	shared     *sharedStrings
@@ -128,6 +129,7 @@ func OpenWorkbook(file io.ReaderAt, size int64) (*Workbook, error) {
 			Name string `xml:"name,attr"`
 			Ref  string `xml:"id,attr"`
 		} `xml:"sheets>sheet"`
+		Names []definedName `xml:"definedNames>definedName"`
 	}
 	if err := doc.decode(workbook, &metadata); err != nil {
 		return nil, err
@@ -136,7 +138,8 @@ func OpenWorkbook(file io.ReaderAt, size int64) (*Workbook, error) {
 	if err != nil {
 		return nil, err
 	}
-	book := &Workbook{doc: doc, part: workbook, links: links, Date1904: metadata.Properties.Date1904, tables: make(map[string][]tableDefinition)}
+	book := &Workbook{doc: doc, part: workbook, links: links, names: metadata.Names,
+		Date1904: metadata.Properties.Date1904, tables: make(map[string][]tableDefinition)}
 	for _, sheet := range metadata.Sheets {
 		if link, ok := links[sheet.Ref]; ok && strings.HasSuffix(link.kind, "/worksheet") {
 			book.sheets = append(book.sheets, worksheet{name: sheet.Name, part: link.part})

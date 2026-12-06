@@ -91,10 +91,13 @@ private struct AmountJobsView: View {
                             sourceEditor("First list", source: $state.job.left, index: 0)
                             sourceEditor("Second list", source: $state.job.right, index: 1)
                         }
-                        Stepper("Decimal places: \(state.job.scale ?? 2)", value: Binding(
-                            get: { state.job.scale ?? 2 }, set: { state.job.scale = $0 }
-                        ), in: 0...18)
-                        .frame(width: 166)
+                        DisclosureGroup("Review options") {
+                            Stepper("Decimal places: \(state.job.scale ?? 2)", value: Binding(
+                                get: { state.job.scale ?? 2 }, set: { state.job.scale = $0 }
+                            ), in: 0...18)
+                            .frame(width: 166)
+                            .padding(.top, 5)
+                        }
                         .font(.callout)
                         if let preview = state.preview {
                             reviewCard(preview).id("amount-preview")
@@ -140,25 +143,36 @@ private struct AmountJobsView: View {
                                pickerLabel: "Choose workbook for \(title.lowercased())") {
                 selectSource(source, index: index)
             }
-            Divider()
-            sourceField("Worksheet") {
-                if state.sheets[index].isEmpty || !state.sheets[index].contains(source.wrappedValue.sheet) {
-                    TextField("Worksheet", text: source.sheet)
-                } else {
-                    Picker("Worksheet", selection: source.sheet) {
-                        ForEach(state.sheets[index], id: \.self) { Text($0).tag($0) }
+            if !source.wrappedValue.path.isEmpty {
+                Divider()
+                HStack(alignment: .top) {
+                    sourceField("Worksheet") {
+                        if state.sheets[index].isEmpty || !state.sheets[index].contains(source.wrappedValue.sheet) {
+                            TextField("Worksheet", text: source.sheet)
+                        } else {
+                            Picker("Worksheet", selection: source.sheet) {
+                                ForEach(state.sheets[index], id: \.self) { Text($0).tag($0) }
+                            }
+                            .labelsHidden()
+                        }
                     }
-                    .labelsHidden()
+                    sourceField("Amount column") {
+                        TextField("Column letter", text: source.column, prompt: Text("D"))
+                    }
+                    .frame(width: 102)
                 }
-            }
-            HStack(alignment: .top) {
-                sourceField("Amount column") { TextField("Column letter", text: source.column, prompt: Text("D")) }
-                sourceField("First row") {
-                    TextField("First row", value: source.first_row, format: .number.grouping(.never))
+                DisclosureGroup("Row range") {
+                    HStack(alignment: .top) {
+                        sourceField("First row") {
+                            TextField("First row", value: source.first_row, format: .number.grouping(.never))
+                        }
+                        sourceField("Last row") {
+                            TextField("Last row", value: source.last_row, format: .number.grouping(.never), prompt: Text("End of sheet"))
+                        }
+                    }
+                    .padding(.top, 5)
                 }
-                sourceField("Last row") {
-                    TextField("Last row", value: source.last_row, format: .number.grouping(.never), prompt: Text("End of sheet"))
-                }
+                .font(.callout)
             }
         }
     }

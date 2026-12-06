@@ -18,6 +18,7 @@ type recipeRequest struct {
 	Action  string          `json:"action"`
 	Name    string          `json:"name,omitempty"`
 	Draft   *recipes.Recipe `json:"draft,omitempty"`
+	Total   *recipes.Total  `json:"total,omitempty"`
 	Options recipes.Options `json:"options,omitempty"`
 }
 
@@ -98,9 +99,27 @@ func (h *hub) runRecipe(ctx context.Context, p *peer, workbook string, request r
 		return &recipeReply{}, h.library.Delete(request.Name)
 	case "pick-files", "pick-folder":
 		return h.pickPaths(ctx, p, request.Action == "pick-folder")
-	case "apply":
+	case "draft-total":
+		if p.app != ooxml.Excel || request.Total == nil {
+			return nil, fmt.Errorf("choose an Excel total to add to the recipe")
+		}
+		draft, err := request.Total.Recipe()
+		return &recipeReply{Draft: &draft}, err
+	case "apply", "write-total":
 		options := request.Options
 		options.ExpectedApp = p.app
+		apply := h.library.Apply
+		if request.Action == "write-total" {
+			if p.app != ooxml.Excel || request.Total == nil {
+				return nil, fmt.Errorf("choose an Excel total to write")
+			}
+			total, err := request.Total.Recipe()
+			if err != nil {
+				return nil, err
+			}
+			options.Name = recipes.WriteTotalName
+			apply = total.Apply
+		}
 		if options.InPlace {
 			return nil, fmt.Errorf("use the CLI for explicit in-place replay of closed XLSX files")
 		}
@@ -115,14 +134,14 @@ func (h *hub) runRecipe(ctx context.Context, p *peer, workbook string, request r
 			live = paneReplay{hub: h, peer: p}
 		}
 		if options.Preview {
-			result, err := h.library.Apply(ctx, options, live)
+			result, err := apply(ctx, options, live)
 			return &recipeReply{Receipt: &result}, err
 		}
 		run, err := h.library.StartRun(options, h.origin, h.instance)
 		if err != nil {
 			return nil, fmt.Errorf("save recipe run: %w", err)
 		}
-		result, err := h.library.Apply(ctx, options, live)
+		result, err := apply(ctx, options, live)
 		if receiptErr := h.library.FinishRun(run, result, err, WriteUnconfirmed(err)); receiptErr != nil {
 			return nil, errors.Join(err, fmt.Errorf("could not save the recipe result; inspect the output or workbook before retrying: %w", receiptErr))
 		}
@@ -180,5 +199,8 @@ func (live paneReplay) Version(context.Context, string) (data.LiveVersion, error
 
 func (live paneReplay) Patch(ctx context.Context, patch data.LivePatch) (data.LiveWrite, error) {
 	result, err := live.hub.run(ctx, patch.Workbook, command{Type: "patch", Patch: &patch}, nil)
-	return data.LiveWrite{Rows: result.Rows, Cells: result.Cells, Syncs: result.Syncs}, err
+	return data.LiveWrite{
+		Rows: result.Rows, Cells: result.Cells, Syncs: result.Syncs, Selection: result.Selection, Sum: result.Sum, Sums: result.Sums,
+		EditPreview: result.EditPreview, PreviewID: result.PreviewID,
+	}, err
 }

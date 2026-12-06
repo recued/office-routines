@@ -468,6 +468,69 @@ proposed an unsupported edit command. The second produced correct files,
 repeated a write, and left the reads pending. The measured reduction in
 the table is for the two turns that completed the workload and readback.
 
+## Weekly sales recipes versus OfficeCLI batch
+
+This comparison uses the same two saved-workbook workloads above. OfficeCLI
+gets a prepared JSON file for each workbook. A batch sets the requested
+cells and reads them back in one call. OfficeRoutines gets the name of a
+prepared recipe. One apply call finds the branch rows by key in each
+workbook, writes the copies, and checks the edits. Both prompts specify the
+tool and the file paths. The OfficeCLI batches also have the resolved cell
+addresses. Preparing the recipe, batch inputs, and working copies takes
+place before the turn.
+
+Each attempt runs through an isolated Recued realm. The driver approves
+only the expected writes to the test copies. It checks each tool's readback
+and independently reads the saved workbook rows and table ranges. It also
+checks that the source workbooks still have their original SHA-256 digests.
+The comparison uses the same Qwen 3.7 Plus settings with thinking off in
+both routes. Token totals include cached input, search, and other model
+requests during the turn.
+
+### Results
+
+On macOS arm64 with Recued 26.11.29, OfficeCLI 1.0.163, and an
+OfficeRoutines development build, each route verified every workbook in
+three turns per workload. The table shows medians across those turns.
+
+| Weekly review | Batch Office calls | Recipe Office calls | Batch model requests | Recipe model requests | Batch tokens | Recipe tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One workbook, two edits | 1 | 1 | 3 | 3 | 69,909 | 76,603 |
+| Two workbooks, six edits | 2 | 1 | 3 | 3 | 70,737 | 77,297 |
+
+Recued grouped both OfficeCLI calls under one approval in all three
+two-workbook runs. The recipe used one Office call and about 9% more
+reported tokens for that workload. Its saved row keys let it handle
+the two workbook layouts with the same recipe. The batch files already
+contained the cell addresses for each layout.
+
+The inline-JSON pilot hit Recued's argument check before OfficeCLI
+received the batches. The file-input driver then missed two grouped
+approvals, and the two-workbook workload was repeated after fixing the
+driver. The receipt includes all 23 completed attempts, their
+2,056,754 reported tokens, and one interrupted pilot attempt whose
+usage was unavailable. [Batch benchmark receipt](fixtures/weekly-review-batch-measurements.json)
+
+### Reproduce the batch comparison
+
+Install the Python benchmark requirements and use the paired Recued
+harness from [the Recued coverage setup](#public-office-tasks-through-recued).
+Set `RECUED_QWEN_API_KEY`, `RECUED_QWEN_BASE_URL`, and the paths to the
+three binaries. Use fresh paths for both output folders.
+
+```sh
+python3 benchmarks/weekly_review_batch.py prepare \
+  --fixture .benchmarks/weekly-fixture \
+  --ofrt "$OFRT_BIN" --officecli "$OFFICECLI_BIN"
+node benchmarks/weekly_review_batch.mjs \
+  --fixture .benchmarks/weekly-fixture --out .benchmarks/weekly-batch \
+  --recued "$RECUED_BIN" --ofrt "$OFRT_BIN" --officecli "$OFFICECLI_BIN" --rounds 3
+```
+
+The runner saves each turn's tool messages, approval decisions, token usage,
+and workbook check in the output folder. It alternates route order between
+rounds.
+
 ## Desktop Excel on macOS arm64
 
 On `m1max`, Excel 16.82.24021116 and OfficeCLI 1.0.160 passed all eight

@@ -13,7 +13,7 @@
         <header class="app-header">
             <div class="app-title">
                 <h1>OfficeRoutines</h1>
-                <button id="open-desktop" type="button" class="quiet" hidden>Open desktop app</button>
+                <button id="open-desktop" type="button" class="quiet" aria-label="Open desktop app" hidden>Desktop app</button>
             </div>
             <p id="desktop-status" class="status" role="status" data-tone="error" hidden></p>
             <details id="connection-settings" class="card connection-card" open>
@@ -22,7 +22,7 @@
                     <span id="connection-state" class="connection-state">Starting</span>
                 </summary>
                 <div class="stack connection-details">
-                    <p id="status" class="status" role="status">Waiting for Excel…</p>
+                    <p id="status" class="status" role="status">Waiting for Office…</p>
                     <form id="connection" autocomplete="off" hidden>
                         <label for="pair-code">Pairing code</label>
                         <div class="input-action">
@@ -30,22 +30,27 @@
                             <button id="connect" type="submit" class="primary" disabled>Connect</button>
                         </div>
                     </form>
-                    <dl id="identity" hidden>
-                        <dt id="document-id-label">Workbook ID</dt>
-                        <dd id="workbook-id"></dd>
-                    </dl>
-                    <form id="workbook-alias" autocomplete="off">
-                        <label for="alias">Alias (optional)</label>
-                        <div class="input-action">
-                            <input id="alias" maxlength="48" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,47}" disabled>
-                            <button id="save-alias" type="submit" disabled>Save alias</button>
-                        </div>
-                        <p id="alias-status" class="status" role="status"></p>
-                    </form>
-                    <div class="button-row">
+                    <div class="button-row connection-actions">
                         <button id="disconnect" type="button" class="quiet" hidden>Disconnect</button>
                         <button id="reconnect" type="button" class="primary" hidden>Reconnect</button>
                     </div>
+                    <details id="connection-options" class="inline-details" hidden>
+                        <summary>Connection details</summary>
+                        <div class="stack">
+                            <dl id="identity" hidden>
+                                <dt id="document-id-label">Workbook ID</dt>
+                                <dd id="workbook-id"></dd>
+                            </dl>
+                            <form id="workbook-alias" autocomplete="off">
+                                <label for="alias">Alias (optional)</label>
+                                <div class="input-action">
+                                    <input id="alias" maxlength="48" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,47}" disabled>
+                                    <button id="save-alias" type="submit" disabled>Save alias</button>
+                                </div>
+                                <p id="alias-status" class="status" role="status"></p>
+                            </form>
+                        </div>
+                    </details>
                 </div>
             </details>
         </header>
@@ -57,7 +62,7 @@
             <fieldset id="workbook-job-controls">
                 <legend class="sr-only">Workbook jobs</legend>
                 <div class="card job-choice">
-                    <label class="field">Job
+                    <label class="field">Job type
                         <select id="workbook-job-mode">
                             <option value="amounts">Compare amounts</option>
                             <option value="fill">Fill template from data</option>
@@ -65,26 +70,31 @@
                             <option value="template">Update template rows</option>
                         </select>
                     </label>
-                    <div class="button-row job-files">
-                        <button id="workbook-job-open" type="button" class="quiet">Open saved job</button>
-                        <button id="workbook-job-save" type="button" class="quiet">Save job</button>
-                    </div>
-                    <details id="workbook-job-path-label" class="inline-details" hidden>
-                        <summary>Job and output path</summary>
-                        <label class="field">Full local path
-                            <input id="workbook-job-path" type="text" autocomplete="off">
-                        </label>
+                    <details id="workbook-job-file-options" class="inline-details">
+                        <summary>Saved job and paths</summary>
+                        <div class="stack">
+                            <label id="workbook-job-path-label" class="field" hidden>Job or output path
+                                <input id="workbook-job-path" type="text" autocomplete="off">
+                            </label>
+                            <div class="button-row">
+                                <button id="workbook-job-open" type="button">Open saved job</button>
+                                <button id="workbook-job-save" type="button">Save job</button>
+                            </div>
+                        </div>
                     </details>
                 </div>
                 <div id="amount-job" class="workbook-controls">
                     <div id="amount-sides" class="workbook-controls"></div>
-                    <div class="amount-settings">
-                        <label class="inline-field">Decimal places <input id="amount-scale" type="number" min="0" max="18" value="2" required></label>
-                    </div>
                     <div class="button-row action-row">
                         <button id="amount-preview" type="button" class="primary">Compare amounts</button>
-                        <button id="amount-clear" type="button" class="quiet">Clear review marks</button>
                     </div>
+                    <details class="inline-details">
+                        <summary>Review options</summary>
+                        <div class="stack amount-settings">
+                            <label class="inline-field">Decimal places <input id="amount-scale" type="number" min="0" max="18" value="2" required></label>
+                            <button id="amount-clear" type="button" class="quiet">Clear review marks</button>
+                        </div>
+                    </details>
                 </div>
                 <div id="report-job" class="workbook-controls" hidden>
                     <div class="card stack">
@@ -116,7 +126,7 @@
                         <h2 id="report-mapping-title">Column mappings</h2>
                         <div id="report-mappings" class="stack"></div>
                     </div>
-                    <p class="subtle">This job uses the saved workbook. Save edits in Excel before running it.</p>
+                    <p class="subtle">Save the workbook before previewing or creating a copy.</p>
                     <div class="button-row action-row">
                         <button id="report-preview" type="button">Preview</button>
                         <button id="report-copy" type="button" class="primary">Create verified copy</button>
@@ -151,11 +161,11 @@
                     <p data-source-file class="source-file" hidden></p>
                     <p data-source-summary class="source-address">Select an amount column.</p>
                     <div class="button-row">
-                        <button type="button" data-use-selection>Use Excel selection</button>
+                        <button type="button" data-use-selection aria-label="Use Excel selection">Use selection</button>
                         <button type="button" data-pick-workbook class="quiet" hidden>Choose XLSX</button>
                     </div>
                     <details class="inline-details">
-                        <summary>Column and file</summary>
+                        <summary>Column, rows, and file</summary>
                         <div class="stack">
                             <label class="field">Saved workbook path <input type="text" data-source-path placeholder="This workbook" autocomplete="off"></label>
                             <label class="field">Worksheet <input type="text" data-source-sheet autocomplete="off"><datalist data-sheet-names></datalist></label>
@@ -170,25 +180,110 @@
             </template>
         </section>
         <section id="recipes-pane" role="tabpanel" aria-labelledby="recipes-tab" tabindex="0" hidden>
-            <p id="recipe-status" class="status" role="status"></p>
+            <p id="recipe-status" class="status recipe-notice" role="status" tabindex="0"></p>
+            <details id="recipe-write-total" class="card recipe-card">
+                <summary>Write total</summary>
+                <form id="total-form">
+                    <fieldset id="total-fields" class="recipe-controls" aria-label="Total inputs" disabled>
+                        <label for="total-source-mode">Source</label>
+                        <select id="total-source-mode">
+                            <option value="column">Table column</option>
+                            <option value="row">Table row by ID</option>
+                            <option value="range">Worksheet range</option>
+                        </select>
+                        <div id="total-column-source" class="recipe-controls">
+                            <label for="total-column">Column to total</label>
+                            <select id="total-column" required><option value="">Choose a column</option></select>
+                        </div>
+                        <fieldset id="total-row-source" class="recipe-controls" aria-label="Row to total" hidden disabled>
+                            <label for="total-table">Excel table</label>
+                            <select id="total-table" required><option value="">Choose a table</option></select>
+                            <label for="total-key-column">ID column</label>
+                            <select id="total-key-column" required><option value="">Choose an ID column</option></select>
+                            <label for="total-key-kind">ID type</label>
+                            <select id="total-key-kind">
+                                <option value="text">Text</option>
+                                <option value="number">Number</option>
+                                <option value="boolean">Boolean</option>
+                            </select>
+                            <label for="total-key-value">Row ID</label>
+                            <input id="total-key-value" autocomplete="off" required>
+                            <span id="total-columns-label">Columns to total</span>
+                            <div id="total-row-columns" role="group" aria-labelledby="total-columns-label"></div>
+                        </fieldset>
+                        <div id="total-range-source" class="recipe-controls" hidden>
+                            <p id="total-range-choice" class="subtle" role="status">Select the source cells in Excel.</p>
+                            <button id="total-pick-range" type="button" aria-describedby="total-range-choice">Use selected range</button>
+                        </div>
+                        <div id="total-cell-target" class="recipe-controls" role="group" aria-labelledby="total-cell-label">
+                            <span id="total-cell-label">Result cell</span>
+                            <p id="total-cell-choice" class="subtle" role="status">Select the result cell in Excel.</p>
+                            <button id="total-pick-cell" type="button" aria-describedby="total-cell-choice">Use selected cell</button>
+                        </div>
+                        <fieldset id="total-name-target" class="recipe-controls" aria-label="Named result cell" hidden disabled>
+                            <label for="total-name">Workbook name</label>
+                            <input id="total-name" placeholder="QuarterTotal" required>
+                        </fieldset>
+                        <fieldset id="total-address-target" class="recipe-controls" aria-label="Result cell address" hidden disabled>
+                            <label for="total-worksheet">Worksheet</label>
+                            <input id="total-worksheet" required>
+                            <label for="total-cell">Result cell</label>
+                            <input id="total-cell" placeholder="E2" required>
+                        </fieldset>
+                        <details id="total-options" class="inline-details">
+                            <summary>More options</summary>
+                            <div class="stack">
+                                <label for="total-destination-mode">Write to</label>
+                                <select id="total-destination-mode">
+                                    <option value="selected">Use selected cell</option>
+                                    <option value="address">Enter a cell address</option>
+                                    <option value="name">Use a named result cell</option>
+                                </select>
+                                <button id="total-refresh" type="button" class="quiet">Refresh columns</button>
+                            </div>
+                        </details>
+                        <div class="button-row action-row">
+                            <button id="total-run" type="submit" class="primary" disabled>Run now</button>
+                            <button id="total-attach" type="button" disabled>Add to recipe</button>
+                        </div>
+                    </fieldset>
+                </form>
+                <p id="total-result" class="status" role="status"></p>
+            </details>
             <details id="recipe-record" class="card recipe-card">
-                <summary>Record a table</summary>
+                <summary>Record a recipe</summary>
                 <form id="record-setup">
                     <label for="record-table">Excel table</label>
                     <select id="record-table" required><option value="">Choose a table</option></select>
                     <label for="record-key">Unique row key column</label>
                     <select id="record-key" required><option value="">Choose a key column</option></select>
-                    <div class="button-row">
+                    <div class="button-row action-row">
                         <button id="record-start" type="submit" class="primary" disabled>Start recording</button>
-                        <button id="record-refresh" type="button" class="quiet" disabled>Refresh tables</button>
                     </div>
+                    <details class="inline-details">
+                        <summary>Other recording options</summary>
+                        <div class="button-row">
+                            <button id="record-selection" type="button" disabled>Record selection only</button>
+                            <button id="record-sum" type="button" title="Choose a table and key column to keep a SUM tied to its row" disabled>Record SUM formula</button>
+                            <button id="record-refresh" type="button" class="quiet" disabled>Refresh tables</button>
+                        </div>
+                    </details>
                 </form>
-                <div id="record-in-progress" class="button-row" hidden>
-                    <button id="record-stop" type="button" class="primary">Stop and review</button>
-                    <button id="record-cancel" type="button" class="quiet">Cancel</button>
+                <div id="record-in-progress" class="recipe-controls" hidden>
+                    <label><input id="record-keep-selection" type="checkbox"> Keep the final Excel selection</label>
+                    <div class="button-row">
+                        <button id="record-stop" type="button" class="primary">Stop and review</button>
+                        <button id="record-cancel" type="button" class="quiet">Cancel</button>
+                    </div>
                 </div>
                 <form id="record-review" hidden>
                     <ul id="record-changes"></ul>
+                    <ul id="record-attached-sums" hidden></ul>
+                    <button id="record-add-sum" type="button" title="Select the cell with the SUM formula in Excel" hidden>Add selected SUM</button>
+                    <details id="record-row-parameters" hidden>
+                        <summary>Row parameters</summary>
+                        <div id="record-row-fields" class="recipe-controls"></div>
+                    </details>
                     <label for="record-name">Recipe name</label>
                     <input id="record-name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}">
                     <label for="record-description">Description (optional)</label>
@@ -204,10 +299,16 @@
                 <div class="recipe-controls">
                     <ul id="recipe-list" aria-label="Saved recipes"></ul>
                     <p id="recipe-empty" hidden>No saved recipes yet.</p>
-                    <button id="recipe-refresh" type="button">Refresh list</button>
+                        <button id="recipe-refresh" type="button" class="quiet">Refresh list</button>
                     <div id="recipe-loaded" class="recipe-controls" role="group" aria-labelledby="recipe-active-name" hidden>
-                        <h3 id="recipe-active-name"></h3>
+                        <h3 id="recipe-active-name" class="sr-only"></h3>
+                        <p id="recipe-live-required" class="recipe-description" hidden>Requires live Excel</p>
                         <p id="recipe-description" class="recipe-description" hidden></p>
+                        <div class="button-row">
+                            <button id="recipe-copy-prompt" type="button" class="quiet">Copy AI prompt</button>
+                            <span id="recipe-copy-status" role="status"></span>
+                        </div>
+                        <textarea id="recipe-ai-prompt" aria-label="AI prompt" rows="4" readonly hidden></textarea>
                         <div id="recipe-parameters" class="recipe-controls"></div>
                         <fieldset id="recipe-route">
                             <legend>Run on</legend>
@@ -226,14 +327,18 @@
                         </div>
                         <div class="button-row action-row">
                             <button id="recipe-preview" type="button">Preview targets</button>
+                            <button id="recipe-apply-preview" type="button" hidden>Apply this preview</button>
                             <button id="recipe-apply" type="button" class="primary">Run in this workbook</button>
                         </div>
                         <ul id="recipe-results"></ul>
-                        <div class="button-row">
-                            <button id="recipe-show-json" type="button" class="quiet">Show recipe JSON</button>
-                            <button id="recipe-delete" type="button" class="quiet danger">Delete recipe</button>
-                        </div>
-                        <textarea id="recipe-json" aria-label="Recipe JSON" rows="8" readonly hidden></textarea>
+                        <details class="inline-details">
+                            <summary>Recipe options</summary>
+                            <div class="button-row">
+                                <button id="recipe-show-json" type="button" class="quiet">Show recipe JSON</button>
+                                <button id="recipe-delete" type="button" class="quiet danger">Delete recipe</button>
+                            </div>
+                            <textarea id="recipe-json" aria-label="Recipe JSON" rows="8" readonly hidden></textarea>
+                        </details>
                     </div>
                 </div>
             </details>
@@ -247,20 +352,25 @@
             <fieldset id="doc-job-controls" class="job-controls stack">
                 <legend class="sr-only">Document jobs</legend>
                 <div class="card stack">
-                    <label class="field">Job
+                    <h2 id="doc-job-title" hidden>Fill a Word template</h2>
+                    <label id="doc-job-type" class="field">Job type
                         <select id="doc-job-mode">
                             <option value="fill" id="doc-fill-mode">Fill template from data</option>
                             <option value="deck" id="doc-repeat-mode">Build one deck from data</option>
                             <option value="chart" id="doc-chart-mode">Refresh a chart</option>
                         </select>
                     </label>
-                    <div class="button-row">
-                        <button id="doc-job-open" type="button" class="quiet">Open saved job</button>
-                        <button id="doc-job-save" type="button" class="quiet" disabled>Save job</button>
-                    </div>
-                    <details id="doc-job-path-details" class="inline-details" hidden>
-                        <summary>Job or results path</summary>
-                        <label class="field">Full local path <input id="doc-job-path" type="text"></label>
+                    <details id="doc-job-file-options" class="inline-details">
+                        <summary>Saved job and paths</summary>
+                        <div class="stack">
+                            <label id="doc-job-path-label" class="field" hidden>Job or output path
+                                <input id="doc-job-path" type="text" autocomplete="off">
+                            </label>
+                            <div class="button-row">
+                                <button id="doc-job-open" type="button">Open saved job</button>
+                                <button id="doc-job-save" type="button" disabled>Save job</button>
+                            </div>
+                        </div>
                     </details>
                 </div>
                 <div class="card stack">
@@ -303,7 +413,7 @@
         <section id="document-recipes" role="tabpanel" aria-labelledby="recipes-tab" tabindex="0" hidden>
             <fieldset id="doc-recipe-controls" class="job-controls stack">
                 <legend class="sr-only">Document recipes</legend>
-                <p id="doc-recipe-status" class="status" role="status"></p>
+                <p id="doc-recipe-status" class="status recipe-notice" role="status" tabindex="0"></p>
                 <details id="doc-record-card" class="card recipe-card">
                     <summary>Record named text</summary>
                     <div class="stack">
@@ -344,6 +454,11 @@
                         <button id="doc-recipe-refresh" type="button" class="quiet">Refresh list</button>
                         <div id="doc-recipe-loaded" class="stack" hidden>
                             <p id="doc-recipe-description" class="recipe-description" hidden></p>
+                            <div class="button-row">
+                                <button id="doc-recipe-copy-prompt" type="button" class="quiet">Copy AI prompt</button>
+                                <span id="doc-recipe-copy-status" role="status"></span>
+                            </div>
+                            <textarea id="doc-recipe-ai-prompt" aria-label="AI prompt" rows="4" readonly hidden></textarea>
                             <div id="doc-recipe-parameters" class="stack"></div>
                             <label class="field">Run on
                                 <select id="doc-recipe-route">

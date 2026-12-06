@@ -17,6 +17,19 @@ func applyInPlace(ctx context.Context, file string, patch data.LivePatch, receip
 	client := officecli.Client{}
 	var result TargetResult
 	err := staging.EditOfficeFile(ctx, file, func(working string) error {
+		if patch.PreviewID != "" {
+			hash, err := savedWorkingHash(ctx, working)
+			if err != nil {
+				return err
+			}
+			id, err := savedPreviewID(patch.PreviewRecipe, []savedPreviewTarget{{Path: file, Hash: hash}})
+			if err != nil {
+				return err
+			}
+			if id != patch.PreviewID {
+				return errStalePreview
+			}
+		}
 		plan, err := prepareSaved(ctx, working, patch)
 		if err != nil {
 			return err
@@ -24,7 +37,7 @@ func applyInPlace(ctx context.Context, file string, patch data.LivePatch, receip
 		if err := writeSaved(ctx, &client, working, patch, plan); err != nil {
 			return err
 		}
-		result = TargetResult{Workbook: file, Output: file, Rows: plan.rows, Cells: len(plan.cells)}
+		result = plan.describe(TargetResult{Workbook: file, Output: file})
 		return nil
 	})
 	if err != nil {
@@ -32,5 +45,6 @@ func applyInPlace(ctx context.Context, file string, patch data.LivePatch, receip
 	}
 	receipt.Targets = []TargetResult{result}
 	receipt.OfficeCLICalls = client.Calls
+	receipt.PreviewID = patch.PreviewID
 	return receipt, nil
 }

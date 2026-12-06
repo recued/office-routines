@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
+	"officeroutines/internal/data"
 	"officeroutines/internal/officecli"
 )
 
@@ -48,6 +50,15 @@ func TestOfficeCLIRecipeReplaysSparseCellEdits(t *testing.T) {
 	if err != nil || len(preview.Targets) != 2 || preview.Targets[1].Cells != 4 || preview.OfficeCLICalls != 0 {
 		t.Fatalf("preview did not match both workbook shapes: %+v, %v", preview, err)
 	}
+	want := &data.ExcelEditPreview{Table: "Stock", Worksheet: "Sheet1", Edits: []data.ExcelCellEdit{
+		{Cell: "B4", Column: "Note", Key: map[string]any{"SKU": 7.0}, Before: "Old", After: nil},
+		{Cell: "A4", Column: "Approved", Key: map[string]any{"SKU": 7.0}, Before: false, After: true},
+		{Cell: "B6", Column: "Note", Key: map[string]any{"SKU": "007"}, Before: "Check", After: "=follow up"},
+		{Cell: "D6", Column: "Quantity", Key: map[string]any{"SKU": "007"}, Before: 5.0, After: 12.5},
+	}}
+	if !reflect.DeepEqual(preview.Targets[1].EditPreview, want) {
+		t.Fatalf("preview did not report the resolved cells and typed values: %+v", preview.Targets[1].EditPreview)
+	}
 	if _, err := os.Stat(options.Output); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("preview published files: %v", err)
 	}
@@ -55,6 +66,9 @@ func TestOfficeCLIRecipeReplaysSparseCellEdits(t *testing.T) {
 	result, err := library.Apply(t.Context(), options, nil)
 	if err != nil || len(result.Targets) != 2 || result.OfficeCLICalls != 2 {
 		t.Fatalf("saved replay failed: %+v, %v", result, err)
+	}
+	if result.Targets[1].EditPreview != nil {
+		t.Fatal("the write receipt included preview values")
 	}
 	checkTarget(t, result.Targets[0].Output, map[string]string{"B4": "12.5", "C4": "=follow up", "C5": "", "D5": "1", "B5": "8", "C6": "Keep"})
 	checkTarget(t, result.Targets[1].Output, map[string]string{"D6": "12.5", "B6": "=follow up", "B4": "", "A4": "1", "A6": "0", "B5": "Keep"})
@@ -90,6 +104,101 @@ func TestOfficeCLIRecipeReplaysSparseCellEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkTarget(t, original, map[string]string{"B4": "12.5", "C4": "=follow up", "C5": "", "D5": "1", "C6": "Keep"})
+}
+
+func TestSavedPreviewRejectsChangedInputsAndAnyChangedWorkbook(t *testing.T) {
+	root := t.TempDir()
+	library, err := Open(filepath.Join(root, "recipes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := Decode(strings.NewReader(recordedFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := library.Save("weekly", recipe); err != nil {
+		t.Fatal(err)
+	}
+	rows := [][]any{{"SKU", "Quantity", "Note", "Approved"}, {"007", 5, "Check", false}, {7, 8, "Old", false}, {"Keep", 9, "Keep", true}}
+	files := []string{makeTarget(t, root, "first.xlsx", rows), makeTarget(t, root, "second.xlsx", rows)}
+	options := Options{Name: "weekly", Files: files, Parameters: map[string]any{"count": 12.5}, Preview: true}
+	preview, err := library.Apply(t.Context(), options, nil)
+	if err != nil || !data.ValidPreviewID(preview.PreviewID) || preview.OfficeCLICalls != 0 {
+		t.Fatalf("missing checked preview: %+v, %v", preview, err)
+	}
+	options.Preview, options.PreviewID, options.Output = false, preview.PreviewID, filepath.Join(root, "refused")
+	t.Setenv("OFRT_OFFICECLI", filepath.Join(root, "unavailable"))
+	reject := func(reason string) {
+		t.Helper()
+		if _, err := library.Apply(t.Context(), options, nil); !errors.Is(err, errStalePreview) {
+			t.Fatalf("%s should invalidate the preview before OfficeCLI: %v", reason, err)
+		}
+		if _, err := os.Stat(options.Output); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s published output: %v", reason, err)
+		}
+	}
+	options.Parameters["count"] = 13.5
+	reject("changed inputs")
+	options.Parameters["count"] = 12.5
+	options.Files = files[:1]
+	reject("changed target list")
+	options.Files = files
+	replaceRecipe := func(replacement Recipe) {
+		t.Helper()
+		if err := library.Delete("weekly"); err != nil {
+			t.Fatal(err)
+		}
+		if err := library.Save("weekly", replacement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recipe.Description = "Changed after preview"
+	replaceRecipe(recipe)
+	reject("changed recipe")
+	recipe.Description = ""
+	replaceRecipe(recipe)
+	book, err := excelize.OpenFile(files[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	if err := book.SetCellValue("Sheet1", "B4", 9); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reject("changed second workbook")
+	checkTarget(t, files[0], map[string]string{"B4": "5"})
+	checkTarget(t, files[1], map[string]string{"B4": "9"})
+}
+
+func TestSavedEditPreviewsShareAReceiptBudget(t *testing.T) {
+	root := t.TempDir()
+	library, err := Open(filepath.Join(root, "recipes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := Decode(strings.NewReader(`{"version":1,"table":"Stock","key":"SKU",
+		"changes":[{"row":"019","column":"Note","value":"Done"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := library.Save("note", recipe); err != nil {
+		t.Fatal(err)
+	}
+	longText := strings.Repeat("<", 32767)
+	rows := [][]any{{"SKU", "Note", "Jan", "Feb"}, {"019", longText, 9, 21}, {19, "Other", 10, 12}, {"007", "Keep", 1, 2}}
+	files := []string{makeTarget(t, root, "first.xlsx", rows), makeTarget(t, root, "second.xlsx", rows)}
+	result, err := library.Apply(t.Context(), Options{Name: "note", Files: files, Preview: true}, nil)
+	if err != nil || len(result.Targets) != 2 || result.OfficeCLICalls != 0 {
+		t.Fatalf("preview failed: %+v, %v", result, err)
+	}
+	first, second := result.Targets[0].EditPreview, result.Targets[1].EditPreview
+	if first == nil || len(first.Edits) != 1 || first.Edits[0].Before != longText || first.Omitted != 0 ||
+		second == nil || len(second.Edits) != 0 || second.Omitted != 1 || result.Targets[1].Cells != 1 {
+		t.Fatal("preview lost an exact value or failed to account for an omitted edit")
+	}
 }
 
 func TestInPlaceReplayPreservesASourceChangedDuringReadback(t *testing.T) {

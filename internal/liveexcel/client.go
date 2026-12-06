@@ -97,7 +97,8 @@ func (c *Client) Patch(ctx context.Context, patch data.LivePatch) (data.LiveWrit
 	return data.LiveWrite{
 		Workbook: patch.Workbook, Table: patch.Table,
 		Version: data.LiveVersion{Binding: result.Binding, Revision: result.Revision},
-		Rows:    result.Rows, Cells: result.Cells, Syncs: result.Syncs,
+		Rows:    result.Rows, Cells: result.Cells, Syncs: result.Syncs, Selection: result.Selection, Sum: result.Sum, Sums: result.Sums,
+		EditPreview: result.EditPreview, PreviewID: result.PreviewID,
 	}, err
 }
 

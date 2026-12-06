@@ -15,18 +15,19 @@ import (
 )
 
 type Run struct {
-	ID       string     `json:"id"`
-	Recipe   string     `json:"recipe"`
-	Status   string     `json:"status"`
-	Started  time.Time  `json:"started"`
-	Finished *time.Time `json:"finished,omitempty"`
-	Workbook string     `json:"workbook,omitempty"`
-	Output   string     `json:"output,omitempty"`
-	Files    int        `json:"files,omitempty"`
-	Cells    int        `json:"cells,omitempty"`
-	Message  string     `json:"message,omitempty"`
-	Origin   string     `json:"origin"`
-	Instance string     `json:"instance"`
+	ID        string     `json:"id"`
+	Recipe    string     `json:"recipe"`
+	Status    string     `json:"status"`
+	Started   time.Time  `json:"started"`
+	Finished  *time.Time `json:"finished,omitempty"`
+	Workbook  string     `json:"workbook,omitempty"`
+	Output    string     `json:"output,omitempty"`
+	Files     int        `json:"files,omitempty"`
+	Cells     int        `json:"cells,omitempty"`
+	Selection string     `json:"selection,omitempty"`
+	Message   string     `json:"message,omitempty"`
+	Origin    string     `json:"origin"`
+	Instance  string     `json:"instance"`
 }
 
 func (library Library) StartRun(options Options, origin, instance string) (Run, error) {
@@ -91,6 +92,9 @@ func (library Library) FinishRun(run Run, receipt Receipt, result error, uncerta
 		run.Status = "verified"
 		for _, target := range receipt.Targets {
 			run.Cells += target.Cells
+			if target.Selection != "" {
+				run.Selection = target.Selection
+			}
 		}
 	} else {
 		run.Status = "failed"

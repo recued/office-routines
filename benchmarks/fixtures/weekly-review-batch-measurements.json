@@ -1,0 +1,2085 @@
+{
+  "format": "officeroutines-weekly-review-batch-measurements-v1",
+  "date": "2026-12-05",
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "recued": {
+    "version": "26.11.29",
+    "sha256": "8aee1469f1beec2604a6fd623ddfea31329a9e33eb85b8d2364d0c0f06f8eb89"
+  },
+  "officeroutines": {
+    "version": "dev",
+    "binary_sha256": "b965706e4741612796e799407fc99a6ed24ac048c171a29c18e022829a6e2467"
+  },
+  "officecli": {
+    "version": "1.0.163",
+    "sha256": "12bbe7c322a4114533bcc115e8ff6255917a35de0432c85111be534c82a9cbe1"
+  },
+  "model": {
+    "name": "qwen3.7-plus",
+    "thinking": "off"
+  },
+  "max_seconds_per_turn": 150,
+  "inputs": {
+    "one-workbook-two-edits": {
+      "branches": [
+        "North",
+        "South"
+      ],
+      "books": [
+        {
+          "file": "week-1.xlsx",
+          "sha256": "866f40c568aeef035a1094c818eeabf4ccd4c679e521a5c902e7d800250ea021",
+          "rows": [
+            [
+              "Branch",
+              "Amount",
+              "Review"
+            ],
+            [
+              "West",
+              240,
+              "Pending"
+            ],
+            [
+              "North",
+              125,
+              "Reviewed"
+            ],
+            [
+              "South",
+              375,
+              "Reviewed"
+            ]
+          ],
+          "cells": [
+            "/Sheet1/C3",
+            "/Sheet1/C4"
+          ],
+          "table_range": "A1:C4"
+        }
+      ]
+    },
+    "two-workbooks-six-edits": {
+      "branches": [
+        "North",
+        "South",
+        "Central"
+      ],
+      "books": [
+        {
+          "file": "week-1.xlsx",
+          "sha256": "90a471bebc2f5ce68f79d2a4ddcf578ad91beb396f656b1c12ecb224bc775316",
+          "rows": [
+            [
+              "Branch",
+              "Amount",
+              "Review"
+            ],
+            [
+              "North",
+              125,
+              "Reviewed"
+            ],
+            [
+              "South",
+              375,
+              "Reviewed"
+            ],
+            [
+              "West",
+              240,
+              "Pending"
+            ],
+            [
+              "Central",
+              290,
+              "Reviewed"
+            ]
+          ],
+          "cells": [
+            "/Sheet1/C2",
+            "/Sheet1/C3",
+            "/Sheet1/C5"
+          ],
+          "table_range": "A1:C5"
+        },
+        {
+          "file": "week-2.xlsx",
+          "sha256": "673b35ec841f8285c8b0d7b8c4bbf1c0560963efcc3381b1637dcb867e11f2fe",
+          "rows": [
+            [
+              "Branch",
+              "Amount",
+              "Review"
+            ],
+            [
+              "West",
+              210,
+              "Pending"
+            ],
+            [
+              "Central",
+              310,
+              "Reviewed"
+            ],
+            [
+              "North",
+              145,
+              "Reviewed"
+            ],
+            [
+              "South",
+              405,
+              "Reviewed"
+            ]
+          ],
+          "cells": [
+            "/Sheet1/C3",
+            "/Sheet1/C4",
+            "/Sheet1/C5"
+          ],
+          "table_range": "A1:C5"
+        }
+      ]
+    }
+  },
+  "comparison": [
+    {
+      "series": "first-file-input",
+      "workload": "one-workbook-two-edits",
+      "officecli-batch": {
+        "passes": 3,
+        "attempts": 3,
+        "median_office_tool_calls": 1,
+        "median_model_requests": 3,
+        "median_total_tokens": 69909,
+        "median_elapsed_ms": 21561
+      },
+      "recipe": {
+        "passes": 3,
+        "attempts": 3,
+        "median_office_tool_calls": 1,
+        "median_model_requests": 3,
+        "median_total_tokens": 76603,
+        "median_elapsed_ms": 26029
+      }
+    },
+    {
+      "series": "group-aware-file-input",
+      "workload": "two-workbooks-six-edits",
+      "officecli-batch": {
+        "passes": 3,
+        "attempts": 3,
+        "median_office_tool_calls": 2,
+        "median_model_requests": 3,
+        "median_total_tokens": 70737,
+        "median_elapsed_ms": 27916
+      },
+      "recipe": {
+        "passes": 3,
+        "attempts": 3,
+        "median_office_tool_calls": 1,
+        "median_model_requests": 3,
+        "median_total_tokens": 77297,
+        "median_elapsed_ms": 25490
+      }
+    }
+  ],
+  "series": [
+    {
+      "name": "inline-pilot",
+      "runner_format": "officeroutines-weekly-review-batch-v1",
+      "attempts": [
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "officecli-batch",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 105218,
+          "agent_tool_calls": 1,
+          "office_tools": [],
+          "approvals": 0,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 12,
+            "input_tokens": 321274,
+            "output_tokens": 3623,
+            "total_tokens": 324897,
+            "cache_read_input_tokens": 268032
+          },
+          "verified_readback": false,
+          "verification": {
+            "verified": false,
+            "reason": "ValueError: Unexpected workbook contents in week-1.xlsx"
+          },
+          "passed": false,
+          "trace_sha256": "3f79b78c998b8a45d2992e1cd81c2e43d5f2a4d159740dec2d57d9fd599598b7",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 321274,
+              "output_tokens": 3623,
+              "total_tokens": 324897,
+              "provider_calls": 12,
+              "cache_read_input_tokens": 268032
+            }
+          ],
+          "office_tool_proposals": 0,
+          "office_tool_calls": 0
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "recipe",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 20373,
+          "agent_tool_calls": 2,
+          "office_tools": [],
+          "approvals": 0,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 65847,
+            "output_tokens": 330,
+            "total_tokens": 66177,
+            "cache_read_input_tokens": 40192
+          },
+          "verified_readback": false,
+          "verification": {
+            "verified": false,
+            "reason": "ValueError: Expected files ['week-1.xlsx'], found []"
+          },
+          "passed": false,
+          "trace_sha256": "1ac6ad308beef89e44341a8163c424659b906adc86783c0fa5833631f9c194db",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 65847,
+              "output_tokens": 330,
+              "total_tokens": 66177,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 40192
+            }
+          ],
+          "office_tool_proposals": 0,
+          "office_tool_calls": 0
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 22445,
+          "agent_tool_calls": 2,
+          "office_tools": [],
+          "approvals": 0,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 66743,
+            "output_tokens": 456,
+            "total_tokens": 67199,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": false,
+          "verification": {
+            "verified": false,
+            "reason": "ValueError: Expected files ['week-1.xlsx', 'week-2.xlsx'], found []"
+          },
+          "passed": false,
+          "trace_sha256": "b3d8639aae971d22b6805e1ce5708cee4bfa33098f51cff5643f342b02dd7850",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 66743,
+              "output_tokens": 456,
+              "total_tokens": 67199,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "office_tool_proposals": 0,
+          "office_tool_calls": 0
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 53591,
+          "agent_tool_calls": 1,
+          "office_tools": [],
+          "approvals": 0,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 6,
+            "input_tokens": 151820,
+            "output_tokens": 1995,
+            "total_tokens": 153815,
+            "cache_read_input_tokens": 132992
+          },
+          "verified_readback": false,
+          "verification": {
+            "verified": false,
+            "reason": "ValueError: Unexpected workbook contents in week-1.xlsx"
+          },
+          "passed": false,
+          "trace_sha256": "2b4b3d664ffe9fccb0c1331366483d8c1c00adacad2779d7edb3575636774027",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 151820,
+              "output_tokens": 1995,
+              "total_tokens": 153815,
+              "provider_calls": 6,
+              "cache_read_input_tokens": 132992
+            }
+          ],
+          "office_tool_proposals": 0,
+          "office_tool_calls": 0
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "recipe",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 27663,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 4,
+            "input_tokens": 90602,
+            "output_tokens": 683,
+            "total_tokens": 91285,
+            "cache_read_input_tokens": 79872
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "e1cebdd4040b4fae8a75e4fc18a814b3ed30533b8d769abb58ae6c658240a78d",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "d7ee67367ed24123f0fcf87f64d2e1475e38ca5b7078bcd9169d640819ffc798",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 90602,
+              "output_tokens": 683,
+              "total_tokens": 91285,
+              "provider_calls": 4,
+              "cache_read_input_tokens": 79872
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        }
+      ],
+      "interrupted_attempt": {
+        "workload": "one-workbook-two-edits",
+        "lane": "officecli-batch",
+        "round": 2,
+        "token_usage": null
+      }
+    },
+    {
+      "name": "first-file-input",
+      "runner_format": "officeroutines-weekly-review-batch-v2",
+      "attempts": [
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "officecli-batch",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 24573,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 70310,
+            "output_tokens": 596,
+            "total_tokens": 70906,
+            "cache_read_input_tokens": 40192
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "b9f8474f7a8107e31b1b631d596075a17773203e87191a5bdb1de50b601890f8",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "8ad35b48932b582bef9b8aaaeed5cd94be17466d52629bfe98d09fe82077b9a8",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 70310,
+              "output_tokens": 596,
+              "total_tokens": 70906,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 40192
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "recipe",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 26029,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76027,
+            "output_tokens": 576,
+            "total_tokens": 76603,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "71940046ad776ad8b4b054e364a10feb88ed4c15a6dcc54fab84c49c156e746a",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "78f63e370d117596bd32be223191b2519901a90c285133de0a22cf9693c5a981",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76027,
+              "output_tokens": 576,
+              "total_tokens": 76603,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 27852,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76963,
+            "output_tokens": 678,
+            "total_tokens": 77641,
+            "cache_read_input_tokens": 65536
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "d55f55f1ad6d47b1eb8490dd3360ae48d78b56a7fb95070a5ecb30169aabce96",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "e561bd61416859c10fc98135d83d44326ffacf48a3d383875789694d75cdc6d9",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "4c8cfec9160e25747f94b7c945b32e685a1aedc88ee3b2e61ef966c085c5690c",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76963,
+              "output_tokens": 678,
+              "total_tokens": 77641,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 65536
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 84726,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "held"
+            },
+            {
+              "tool": "officecli",
+              "state": "held"
+            }
+          ],
+          "approvals": 0,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 69141,
+            "output_tokens": 564,
+            "total_tokens": 69705,
+            "cache_read_input_tokens": 39680
+          },
+          "verified_readback": false,
+          "verification": {
+            "verified": false,
+            "reason": "ValueError: Unexpected workbook contents in week-1.xlsx"
+          },
+          "passed": false,
+          "trace_sha256": "a9cd810399f03b35d263f201fba67d3a79cf63024531938ddca2f5594c3c6050",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 69141,
+              "output_tokens": 564,
+              "total_tokens": 69705,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 39680
+            }
+          ],
+          "office_tool_proposals": 2,
+          "office_tool_calls": 0
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "recipe",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 30636,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76263,
+            "output_tokens": 604,
+            "total_tokens": 76867,
+            "cache_read_input_tokens": 60928
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "977e4df6d37bfae3c655dfe1e5549ee3425a56b69d4785dfe0c772a783610500",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "4bfc27cc167fc3a1326165011e427f3f2884a5282d6576cff9344866660b4771",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76263,
+              "output_tokens": 604,
+              "total_tokens": 76867,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 60928
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "officecli-batch",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 21561,
+          "agent_tool_calls": 2,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 69474,
+            "output_tokens": 404,
+            "total_tokens": 69878,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "e5367ee564fa6bd9ea7729a03fee08c22610bed9f0b251bee9ffb8961177a487",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "0084667c4999341c96d345715e39dd365657ba118e2e6006e3a51f02f1b6c404",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 69474,
+              "output_tokens": 404,
+              "total_tokens": 69878,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 35825,
+          "agent_tool_calls": 4,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            },
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 2,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 4,
+            "input_tokens": 96087,
+            "output_tokens": 1014,
+            "total_tokens": 97101,
+            "cache_read_input_tokens": 82176
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "aaec03f0ffded79011d894f49664995fbef203a230d294bc2c09bd711ecb8661",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "6dc51afb9d6c4e3f0e79a43a8d6d0b7aff46a740dd2ae374ae2ff7ed912d7279",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "d5d23ad2d82150d5bbec54b587fcab55192f42a89b04501d2745bfc2c9202d9f",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 96087,
+              "output_tokens": 1014,
+              "total_tokens": 97101,
+              "provider_calls": 4,
+              "cache_read_input_tokens": 82176
+            }
+          ],
+          "approved_group_sizes": [
+            1,
+            1
+          ],
+          "office_tool_proposals": 2,
+          "office_tool_calls": 2
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 23437,
+          "agent_tool_calls": 2,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 75901,
+            "output_tokens": 409,
+            "total_tokens": 76310,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "686ee86de128c18b5d08a4741f6884e57d29fd7ef25196bf844eae869adca542",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "8f65138941518bfe7413105b3656e68312ba0ba427b1870056728cca4acd21f9",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "aa7511b6feb0e99cc671119a61bdae64c6e8938fe6afb3c5d0bc57403208c966",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 75901,
+              "output_tokens": 409,
+              "total_tokens": 76310,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "officecli-batch",
+          "round": 3,
+          "status": "completed",
+          "elapsed_ms": 21340,
+          "agent_tool_calls": 2,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 69456,
+            "output_tokens": 453,
+            "total_tokens": 69909,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "8bb77300750f6ecba34e6463f3c7141b93da0a9e64982883cde37178b1f2d5eb",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "13c658ff540bf59094594177c3f48fb763694db5d78a8dfc323998e65c887260",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 69456,
+              "output_tokens": 453,
+              "total_tokens": 69909,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "one-workbook-two-edits",
+          "lane": "recipe",
+          "round": 3,
+          "status": "completed",
+          "elapsed_ms": 20406,
+          "agent_tool_calls": 2,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 75407,
+            "output_tokens": 372,
+            "total_tokens": 75779,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "4647251c81f8c7ea956f659bcb47efb3226e594ad644f35084195902a8ecd4d6",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C4"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "1d1eafc25d225528daa6a9eaad925704acf548f64e83a934f954522bdded36d7",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 75407,
+              "output_tokens": 372,
+              "total_tokens": 75779,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 3,
+          "status": "completed",
+          "elapsed_ms": 25514,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76915,
+            "output_tokens": 650,
+            "total_tokens": 77565,
+            "cache_read_input_tokens": 64384
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "1498e141214332c612592329f8e98302071f63a248021addd159dddb1f50be29",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "ee9ff77047ead6e1ecf1e3cea776d6c7c8f799ceff8acf9390866ee8555704c3",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "4d8ebe24656fe013ef2e2bcbd4a919cc8f3f1124f90d6b4e1cdd33691c610e4f",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76915,
+              "output_tokens": 650,
+              "total_tokens": 77565,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 64384
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 3,
+          "status": "completed",
+          "elapsed_ms": 87285,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "held"
+            },
+            {
+              "tool": "officecli",
+              "state": "held"
+            }
+          ],
+          "approvals": 0,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 69677,
+            "output_tokens": 554,
+            "total_tokens": 70231,
+            "cache_read_input_tokens": 50560
+          },
+          "verified_readback": false,
+          "verification": {
+            "verified": false,
+            "reason": "ValueError: Unexpected workbook contents in week-1.xlsx"
+          },
+          "passed": false,
+          "trace_sha256": "47c95d7dc605c922eb68bf24e5e699d01953674c3d5545191ffb9b2086c12b1f",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 69677,
+              "output_tokens": 554,
+              "total_tokens": 70231,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 50560
+            }
+          ],
+          "office_tool_proposals": 2,
+          "office_tool_calls": 0
+        }
+      ]
+    },
+    {
+      "name": "group-aware-file-input",
+      "runner_format": "officeroutines-weekly-review-batch-v3",
+      "attempts": [
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 24352,
+          "agent_tool_calls": 2,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76028,
+            "output_tokens": 457,
+            "total_tokens": 76485,
+            "cache_read_input_tokens": 39680
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "2e1928d67b72afa74a8f19228ca43896aeab60d85469f118eebb757ef123be41",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "88a7a129cdd83b0495e0c61bd7ad84c39c3ea27723c614ac339460e085a64032",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "9d79e72568ada872be98c5814920240019a8ae647a5a8d02385575d0a3186ca4",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76028,
+              "output_tokens": 457,
+              "total_tokens": 76485,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 39680
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 1,
+          "status": "completed",
+          "elapsed_ms": 30077,
+          "agent_tool_calls": 4,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            },
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 71622,
+            "output_tokens": 832,
+            "total_tokens": 72454,
+            "cache_read_input_tokens": 60288
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "bf2eb425826b49b9e01c43114079dfd24fae12857257516bc59c6917e8a080c7",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "0163a14ff610c66d4ad6f0f2d3f3439fb6a3677afff52b43978c3831e876f158",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "2983bdf0918f3dc9d84f2e74f3f3478d48acc7432cacb88eefd1db8fe7f80910",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 71622,
+              "output_tokens": 832,
+              "total_tokens": 72454,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 60288
+            }
+          ],
+          "approved_group_sizes": [
+            2
+          ],
+          "office_tool_proposals": 2,
+          "office_tool_calls": 2
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 26835,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            },
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 69916,
+            "output_tokens": 628,
+            "total_tokens": 70544,
+            "cache_read_input_tokens": 52224
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "69ca337b3ed776c8fd22277d4f6efc643a1ca2ac06a7fbbd1f9f977e6b25ffb7",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "f2b8f35671515efd5e51991a9241c0057714718675232865d9e886e8ca02d055",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "d372c7adddc4ac84b7e8964b7a0c58761cf07224b03d76ce7e15376d20ffaeb1",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 69916,
+              "output_tokens": 628,
+              "total_tokens": 70544,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 52224
+            }
+          ],
+          "approved_group_sizes": [
+            2
+          ],
+          "office_tool_proposals": 2,
+          "office_tool_calls": 2
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 2,
+          "status": "completed",
+          "elapsed_ms": 28334,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76710,
+            "output_tokens": 659,
+            "total_tokens": 77369,
+            "cache_read_input_tokens": 60288
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "ead998f073754c1a046f1168475e75d4caec5963717542f5db2058db59a644bd",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "ed67fa6e259660cb48f5930f3407c5cdb230ac22903886553d9bc6515e391305",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "1d13407d36dd17697554140f37411f116c3ac1548711c8415717e79a9ae69c36",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76710,
+              "output_tokens": 659,
+              "total_tokens": 77369,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 60288
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "recipe",
+          "round": 3,
+          "status": "completed",
+          "elapsed_ms": 25490,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officeroutines_apply_recipe",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 76666,
+            "output_tokens": 631,
+            "total_tokens": 77297,
+            "cache_read_input_tokens": 59776
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "5bb34603af2ecd9c4582e2f68b94c6acfa21efaa25ed01d23e5192eae692d8ff",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "1fc8361bc77c0fe333503aa544682599e6440a28580835b6e31603c17e35f9ee",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "424c3d69cf64e926c584a1964616913bf80fa93ae256f9e0ee25e91be9ccc17b",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 76666,
+              "output_tokens": 631,
+              "total_tokens": 77297,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 59776
+            }
+          ],
+          "approved_group_sizes": [
+            1
+          ],
+          "office_tool_proposals": 1,
+          "office_tool_calls": 1
+        },
+        {
+          "workload": "two-workbooks-six-edits",
+          "lane": "officecli-batch",
+          "round": 3,
+          "status": "completed",
+          "elapsed_ms": 27916,
+          "agent_tool_calls": 3,
+          "office_tools": [
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            },
+            {
+              "tool": "officecli",
+              "state": "succeeded"
+            }
+          ],
+          "approvals": 1,
+          "denied": 0,
+          "token_usage": {
+            "provider_calls": 3,
+            "input_tokens": 70070,
+            "output_tokens": 667,
+            "total_tokens": 70737,
+            "cache_read_input_tokens": 61440
+          },
+          "verified_readback": true,
+          "verification": {
+            "verified": true,
+            "files": [
+              {
+                "file": "week-1.xlsx",
+                "sha256": "58a69bafb84bc7ae741109ca11a58ce5fb5f015b29a83f76b52db652bad1362d",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "North",
+                    125,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    375,
+                    "Reviewed"
+                  ],
+                  [
+                    "West",
+                    240,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    290,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              },
+              {
+                "file": "week-2.xlsx",
+                "sha256": "93dd9228a03033c8ce83c1bf2ad9687f87116b8efa29348edc58eeaad69551e8",
+                "rows": [
+                  [
+                    "Branch",
+                    "Amount",
+                    "Review"
+                  ],
+                  [
+                    "West",
+                    210,
+                    "Pending"
+                  ],
+                  [
+                    "Central",
+                    310,
+                    "Reviewed"
+                  ],
+                  [
+                    "North",
+                    145,
+                    "Reviewed"
+                  ],
+                  [
+                    "South",
+                    405,
+                    "Reviewed"
+                  ]
+                ],
+                "table": "A1:C5"
+              }
+            ]
+          },
+          "passed": true,
+          "trace_sha256": "e3c7d10f116f1c72a7aacefe32353bd4f20f7076022dc1d5b33de48422029962",
+          "usage_events": [
+            {
+              "kind": "recued.token_usage",
+              "input_tokens": 70070,
+              "output_tokens": 667,
+              "total_tokens": 70737,
+              "provider_calls": 3,
+              "cache_read_input_tokens": 61440
+            }
+          ],
+          "approved_group_sizes": [
+            2
+          ],
+          "office_tool_proposals": 2,
+          "office_tool_calls": 2
+        }
+      ]
+    }
+  ]
+}

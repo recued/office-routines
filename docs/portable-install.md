@@ -66,7 +66,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Off
 2. Reopen Office, open the OfficeRoutines pane, and enter the pairing code
    printed by the installer. Keep the displayed connection file path for
    live CLI or MCP jobs.
-3. Use **Open desktop app** from a connected pane to open or focus the
+3. Use **Desktop app** from a connected pane to open or focus the
    Windows saved-file jobs window.
 
 If the pane can't reach localhost, Office may need a one-time WebView
@@ -114,8 +114,8 @@ Run the build from the matching release tag with Go, Node.js, npm,
 and Python 3.
 
 ```sh
-git checkout --detach v0.1.0-rc.20
-python3 scripts/build-portable.py 0.1.0-rc.20
+git checkout --detach v0.1.0-rc.21
+python3 scripts/build-portable.py 0.1.0-rc.21
 ```
 
 It builds Windows and Linux archives for amd64 and arm64 and writes the

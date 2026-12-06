@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -60,19 +61,33 @@ func runRecipes(args []string) int {
 	return 2
 }
 
-func runRecipeApply(args []string) int {
-	flags := flag.NewFlagSet("ofrt job apply", flag.ContinueOnError)
+func runRecipeApply(command string, args []string) int {
+	flags := flag.NewFlagSet("ofrt job "+command, flag.ContinueOnError)
 	var options recipes.Options
-	directory := flags.String("recipes", "", "directory for Office recipes")
+	var directory, parameters string
 	excel := flags.String("excel", os.Getenv("OFRT_EXCEL_CONNECTION"), "Excel companion connection file")
-	parameters := flags.String("parameters", "", "JSON file containing recipe parameters")
+	if command == "apply" {
+		flags.StringVar(&directory, "recipes", "", "directory for Office recipes")
+		flags.StringVar(&parameters, "parameters", "", "JSON file containing recipe parameters")
+		flags.StringVar(&options.Document, "document", "", "connected Word document or PowerPoint deck path or alias")
+	}
 	flags.StringVar(&options.Workbook, "workbook", "", "connected Excel workbook path or alias")
-	flags.StringVar(&options.Document, "document", "", "connected Word document or PowerPoint deck path or alias")
 	flags.StringVar(&options.Output, "output", "", "new directory for verified Office copies")
 	flags.BoolVar(&options.Preview, "preview", false, "check targets without writing")
+	flags.Func("preview-id", "apply only while the Excel preview still matches", func(id string) error {
+		if !data.ValidPreviewID(id) {
+			return fmt.Errorf("enter a preview ID from an Excel recipe preview")
+		}
+		options.PreviewID = id
+		return nil
+	})
 	flags.BoolVar(&options.InPlace, "in-place", false, "replace one closed XLSX after verification")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: ofrt job apply [flags] recipe [office-files ...]")
+		if command == "write-total" {
+			fmt.Fprintln(flags.Output(), "Usage: ofrt job write-total [flags] total.json [file.xlsx ...]")
+		} else {
+			fmt.Fprintln(flags.Output(), "Usage: ofrt job apply [flags] recipe [office-files ...]")
+		}
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -86,8 +101,8 @@ func runRecipeApply(args []string) int {
 		return 2
 	}
 	options.Name, options.Files = flags.Arg(0), flags.Args()[1:]
-	if *parameters != "" {
-		file, err := os.Open(*parameters)
+	if parameters != "" {
+		file, err := os.Open(parameters)
 		if err != nil {
 			return recipeResult(nil, err)
 		}
@@ -100,10 +115,6 @@ func runRecipeApply(args []string) int {
 			return recipeResult(nil, fmt.Errorf("expected one JSON object of recipe parameters within %d bytes", data.MaxLivePatchBytes))
 		}
 	}
-	library, err := recipes.Open(*directory)
-	if err != nil {
-		return recipeResult(nil, err)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var live recipes.LiveBackend
@@ -112,7 +123,44 @@ func runRecipeApply(args []string) int {
 		defer client.Close()
 		live = client
 	}
+	if command == "write-total" {
+		total, err := readTotal(options.Name)
+		if err != nil {
+			return recipeResult(nil, err)
+		}
+		options.Name = recipes.WriteTotalName
+		return recipeResult(total.Apply(ctx, options, live))
+	}
+	library, err := recipes.Open(directory)
+	if err != nil {
+		return recipeResult(nil, err)
+	}
 	return recipeResult(library.Apply(ctx, options, live))
+}
+
+func readTotal(path string) (recipes.Recipe, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return recipes.Recipe{}, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, data.MaxLivePatchBytes+1))
+	if err != nil {
+		return recipes.Recipe{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var total recipes.Total
+	if len(raw) > data.MaxLivePatchBytes {
+		return recipes.Recipe{}, fmt.Errorf("total definition exceeds %d bytes", data.MaxLivePatchBytes)
+	}
+	if err := decoder.Decode(&total); err != nil {
+		return recipes.Recipe{}, fmt.Errorf("read total definition: %w", err)
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return recipes.Recipe{}, fmt.Errorf("the total definition needs one JSON object")
+	}
+	return total.Recipe()
 }
 
 func recipeResult(value any, err error) int {

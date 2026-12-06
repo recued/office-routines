@@ -34,14 +34,15 @@ The test pane uses Microsoft's Mac sideloading path. Deploying to an
 organization requires an approved add-in distribution method.
 [Mac sideloading](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) · [Microsoft deployment options](https://learn.microsoft.com/en-us/office/dev/add-ins/publish/publish)
 
-In a connected pane, **Open desktop app** opens the saved-file jobs
+In a connected pane, **Desktop app** opens the saved-file jobs
 window. In the desktop app, **Open Office file…** opens an XLSX, DOCX,
 or PPTX in its Office app. Workbook selections and results also offer
 an open action.
 
 ### Upgrade an installed Mac pilot
 
-Copy the new app to Applications and select **Start companion**. The
+Copy the new app to Applications and select **Start companion**. If the
+companion is running, choose **Companion details → Apply companion settings**. The
 setup keeps the pilot's certificate, recipes, and enrollment. It replaces
 the earlier pilot's LaunchAgent with the OfficeRoutines service. Reinstall
 the test pane in each Office app you use, then reopen Office to load it.
@@ -72,7 +73,7 @@ separate MCP connection. [Remote MCP setup](mcp.md#connect-a-remote-mcp-client)
 
 ## Record and replay
 
-1. Open **Record a table** in Excel. Choose the table and a column with
+1. Open **Record a recipe** in Excel. Choose the table and a column with
    unique keys, record the edits, and review the changes before saving.
 2. In **Saved recipes**, select the recipe and choose **Saved XLSX files**.
    Select the workbooks and a parent folder for the new results directory.
@@ -226,10 +227,10 @@ writes the commit, source digest, artifact checksum, and notarization
 receipts. [Apple's notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ```sh
-git checkout --detach v0.1.0-rc.20
+git checkout --detach v0.1.0-rc.21
 OFRT_CODESIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 OFRT_NOTARY_PROFILE='your-keychain-profile' \
-/bin/bash macos/build.sh 0.1.0-rc.20
+/bin/bash macos/build.sh 0.1.0-rc.21
 ```
 
 The optional second argument chooses a new output directory. The package can

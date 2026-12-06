@@ -121,6 +121,7 @@ private final class SetupState: ObservableObject {
     @Published var tone = WorkbookNoticeTone.info
 
     var companionStatus: String {
+        if action == .status { return "Checking…" }
         guard let running else { return "Status unknown" }
         return running ? "Running" : "Unavailable"
     }
@@ -133,6 +134,19 @@ private struct SetupView: View {
     let openJobs: () -> Void
 
     var body: some View {
+        VStack(spacing: 0) {
+            setupCards
+            if let action = state.action {
+                setupNotice(action.progress, working: true)
+            } else if !state.message.isEmpty {
+                setupNotice(state.message, tone: state.tone)
+            }
+        }
+        .tint(workbookAccent)
+        .frame(minWidth: 470, minHeight: 410)
+    }
+
+    private var setupCards: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 HStack(alignment: .firstTextBaseline) {
@@ -172,26 +186,35 @@ private struct SetupView: View {
                     }
                     .font(.callout)
                     HStack {
-                        Button("Start companion") { perform(.start) }
-                        Button("Stop") { perform(.stop) }
+                        if state.running == true {
+                            Button("Stop companion") { perform(.stop) }
+                        } else {
+                            Button("Start companion") { perform(.start) }
+                                .buttonStyle(.borderedProminent)
+                        }
                         Spacer()
                         Button("Check setup") { perform(.status) }
                     }
                     .disabled(state.action != nil)
-                    if let errors = state.diagnostics?.errors, !errors.isEmpty {
-                        DisclosureGroup("Setup details") {
-                            VStack(alignment: .leading, spacing: 5) {
-                                ForEach(errors, id: \.self) { error in
-                                    Text(error).font(.caption).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .textSelection(.enabled)
-                                }
+                    let errors = state.diagnostics?.errors ?? []
+                    DisclosureGroup("Companion details") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if state.running == true {
+                                Button("Apply companion settings") { perform(.start) }
+                            } else {
+                                Button("Stop companion") { perform(.stop) }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 4)
+                            ForEach(errors, id: \.self) { error in
+                                Text(error).font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
                         }
-                        .font(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
                     }
+                    .font(.callout)
+                    .disabled(state.action != nil)
                 }
                 WorkbookCard(title: "Office add-ins") {
                     HStack {
@@ -215,16 +238,19 @@ private struct SetupView: View {
                     .font(.callout)
                 }
                 .disabled(state.action != nil)
-                if let action = state.action {
-                    WorkbookNotice(text: action.progress, working: true)
-                } else if !state.message.isEmpty {
-                    WorkbookNotice(text: state.message, tone: state.tone)
-                }
             }
             .padding(18)
         }
-        .tint(workbookAccent)
-        .frame(minWidth: 470, minHeight: 410)
+    }
+
+    private func setupNotice(_ text: String, tone: WorkbookNoticeTone = .info, working: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            WorkbookNotice(text: text, tone: tone, working: working, maxLines: 3)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+        }
+        .background(.bar)
     }
 }
 

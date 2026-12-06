@@ -58,20 +58,28 @@ type hub struct {
 const pairingCodeLifetime = 10 * time.Minute
 
 type peer struct {
-	conn           *websocket.Conn
-	file           string
-	binding        string
-	app            ooxml.App
-	officeCommands bool
-	cellValues     bool
-	slideCopies    bool
-	alias          string // guarded by hub.mu
-	revision       atomic.Uint64
-	revoked        atomic.Bool
-	ready          chan struct{}
-	closed         chan struct{}
-	mu             sync.Mutex
-	pending        *exchange
+	conn               *websocket.Conn
+	file               string
+	binding            string
+	app                ooxml.App
+	officeCommands     bool
+	cellValues         bool
+	recipeSelection    bool
+	recipeRowSelection bool
+	recipeSum          bool
+	recipeSumEdits     bool
+	recipeSums         bool
+	recipeNamedSums    bool
+	recipeRowSums      bool
+	recipePreview      bool
+	slideCopies        bool
+	alias              string // guarded by hub.mu
+	revision           atomic.Uint64
+	revoked            atomic.Bool
+	ready              chan struct{}
+	closed             chan struct{}
+	mu                 sync.Mutex
+	pending            *exchange
 }
 
 type exchange struct {
@@ -116,6 +124,10 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	p := &peer{conn: conn, file: identity.workbook, binding: rand.Text(), alias: identity.alias, app: identity.app,
 		officeCommands: request.OfficeCommands, cellValues: request.CellValues, slideCopies: request.SlideCopies,
+		recipeSelection: request.RecipeSelection, recipeRowSelection: request.RecipeRowSelection,
+		recipeSum: request.RecipeSum, recipeSumEdits: request.RecipeSumEdits,
+		recipeSums: request.RecipeSums, recipeNamedSums: request.RecipeNamedSums,
+		recipeRowSums: request.RecipeRowSums, recipePreview: request.RecipePreview,
 		ready: make(chan struct{}), closed: make(chan struct{})}
 	if h.peers[identity.workbook] != nil {
 		h.mu.Unlock()
@@ -406,8 +418,39 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 	if !officeCommand && p.app != app {
 		return frame{}, fmt.Errorf("connect a %s document for this operation", app)
 	}
-	if request.Patch != nil && request.Patch.Version != p.version() {
-		return frame{}, fmt.Errorf("live workbook %q changed or reconnected during the job; start a fresh job", workbook)
+	if request.Patch != nil {
+		if request.Patch.PreviewRecipe != "" && !p.recipePreview {
+			if request.Patch.PreviewID != "" {
+				return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane and preview the targets again")
+			}
+			patch := *request.Patch
+			patch.PreviewRecipe = ""
+			request.Patch = &patch
+		}
+		if request.Patch.Selection != nil && !p.recipeSelection {
+			return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane to run this selection recipe")
+		}
+		if request.Patch.Selection != nil && request.Patch.Selection.Row != nil && !p.recipeRowSelection {
+			return frame{}, fmt.Errorf("keyed row selection needs the updated OfficeRoutines pane and ExcelApi 1.16")
+		}
+		if request.Patch.Sum != nil && !p.recipeSum {
+			return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane to run this SUM recipe")
+		}
+		if request.Patch.Sum != nil && len(request.Patch.Rows) != 0 && !p.recipeSumEdits {
+			return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane to run table edits followed by SUM")
+		}
+		if len(request.Patch.Sums) != 0 && !p.recipeSums {
+			return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane to run multiple SUM formulas")
+		}
+		if request.Patch.HasNamedSumDestination() && !p.recipeNamedSums {
+			return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane to run named SUM destinations")
+		}
+		if request.Patch.HasRowSumSource() && !p.recipeRowSums {
+			return frame{}, fmt.Errorf("reopen the workbook with the updated OfficeRoutines pane to run keyed row SUMs")
+		}
+		if request.Patch.Version != p.version() {
+			return frame{}, fmt.Errorf("live workbook %q changed or reconnected during the job; start a fresh job", workbook)
+		}
 	}
 	// The socket lifetime is independent of the downstream HTTP request.
 	timeout := operationTimeout
@@ -470,6 +513,23 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 				}
 				return frame{}, fmt.Errorf("live workbook %q: %s", workbook, message.Message)
 			case "done":
+				if request.Patch != nil && request.Patch.PreviewRecipe != "" &&
+					(!data.ValidPreviewID(message.PreviewID) || (!request.Patch.Preview && message.PreviewID != request.Patch.PreviewID)) {
+					return frame{}, lostReply(workbook, write, errors.New("the pane did not confirm the recipe preview"))
+				}
+				if request.Patch != nil && request.Patch.Selection != nil && message.Selection == "" {
+					return frame{}, lostReply(workbook, write, errors.New("the pane did not confirm the requested selection"))
+				}
+				if request.Patch != nil && request.Patch.Sum != nil &&
+					(message.Sum == nil || message.Sum.Formula == "" || (!request.Patch.Preview && message.Sum.Value == nil) ||
+						!matchesSumSource(request.Patch.Sum.RowSource, *message.Sum) ||
+						((request.Patch.Sum.Destination.Name != "" || request.Patch.Sum.RowSource != nil) &&
+							!matchesSumDestination(request.Patch.Sum.Destination, *message.Sum))) {
+					return frame{}, lostReply(workbook, write, errors.New("the pane did not confirm the requested SUM"))
+				}
+				if request.Patch != nil && len(request.Patch.Sums) != 0 && !confirmedSums(request.Patch, message.Sums) {
+					return frame{}, lostReply(workbook, write, errors.New("the pane did not confirm every requested SUM"))
+				}
 				if request.Type == "snapshot" && (snapshotRevision == nil || *snapshotRevision != message.Revision || p.revision.Load() > message.Revision) {
 					return frame{}, fmt.Errorf("live workbook %q changed during snapshot; rerun the job", workbook)
 				}
@@ -486,6 +546,32 @@ func (h *hub) run(ctx context.Context, workbook string, request command, batch f
 			return frame{}, lostReply(workbook, write, deadline.Err())
 		}
 	}
+}
+
+func confirmedSums(patch *data.LivePatch, sums []data.ExcelSumResult) bool {
+	if len(sums) != len(patch.Sums) {
+		return false
+	}
+	for i, sum := range sums {
+		want := patch.Sums[i]
+		if sum.Formula == "" || (!patch.Preview && sum.Value == nil) ||
+			!matchesSumDestination(want.Destination, sum) || !matchesSumSource(want.RowSource, sum) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesSumSource(want *data.ExcelRowSource, sum data.ExcelSumResult) bool {
+	return want == nil || (len(sum.SourceCells) == len(want.Columns) && sum.Source.Worksheet != "" && sum.Source.Range == "")
+}
+
+func matchesSumDestination(want data.ExcelCellRef, sum data.ExcelSumResult) bool {
+	if want.Name != "" {
+		return strings.EqualFold(sum.DestinationName, want.Name) && sum.Destination.Name == "" && sum.Destination.Validate() == nil
+	}
+	return sum.DestinationName == "" && strings.EqualFold(sum.Destination.Worksheet, want.Worksheet) &&
+		strings.EqualFold(sum.Destination.Cell, strings.ReplaceAll(want.Cell, "$", ""))
 }
 
 func lostReply(workbook string, write bool, err error) error {

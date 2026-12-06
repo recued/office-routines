@@ -68,7 +68,7 @@ type snapshotRequest struct {
 }
 
 var assetFiles = []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js",
-	"document-pane.js", "document-text.js", "office-commands.js", "office-export.js"}
+	"document-pane.js", "document-text.js", "office-commands.js", "office-export.js", "recipe-prompt.js"}
 
 func serveTransport(options ServeOptions) (string, *tls.Config, string, error) {
 	scheme := options.Transport
@@ -356,6 +356,30 @@ func (s *service) patch(w http.ResponseWriter, r *http.Request) {
 	var request data.LivePatch
 	if err := decodeRequest(w, r, &request, data.MaxLivePatchBytes); err != nil {
 		replyError(w, err)
+		return
+	}
+	if (request.PreviewRecipe != "" || request.PreviewID != "") &&
+		(!data.ValidPreviewID(request.PreviewRecipe) || (request.Preview && request.PreviewID != "") ||
+			(!request.Preview && !data.ValidPreviewID(request.PreviewID))) {
+		replyError(w, fmt.Errorf("invalid recipe preview settings"))
+		return
+	}
+	if err := request.ValidateSums(); err != nil {
+		replyError(w, err)
+		return
+	}
+	if request.Selection != nil {
+		if err := request.Selection.Validate(); err != nil {
+			replyError(w, err)
+			return
+		}
+	}
+	if len(request.Rows) == 0 && (request.Selection != nil || len(request.SumSpecs()) != 0) {
+		if request.Table != "" || len(request.Headers)+len(request.Keys)+len(request.Mask) != 0 || request.RecipeDateSystem != nil {
+			replyError(w, fmt.Errorf("include table rows to use table edit settings"))
+			return
+		}
+		s.run(w, r, request.Workbook, command{Type: "patch", Patch: &request})
 		return
 	}
 	width := len(request.Headers)

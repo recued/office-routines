@@ -1,0 +1,7 @@
+{
+  "source": {
+    "table": "Sales",
+    "row": {"key_column": "SKU", "value": "019", "columns": ["Jan", "Feb", "Mar"]}
+  },
+  "destination": {"name": "QuarterTotal"}
+}

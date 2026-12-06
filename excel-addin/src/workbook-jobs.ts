@@ -238,9 +238,11 @@ export class WorkbookJobsPane {
     get busy() { return this.working; }
 
     connection(available: boolean, picker: boolean) {
+        const sourcePath = this.get<HTMLDetailsElement>('report-source-path');
         if (!this.available || this.picker !== picker) {
-            this.get<HTMLDetailsElement>('report-source-path').open = !picker;
+            sourcePath.open = !picker;
         }
+        sourcePath.dataset.manual = String(!picker);
         this.available = available;
         this.picker = picker;
         this.root.hidden = !available;
@@ -267,6 +269,7 @@ export class WorkbookJobsPane {
         } catch (error) {
             this.status.dataset.tone = 'error';
             this.status.textContent = error instanceof Error ? error.message : String(error);
+            this.status.scrollIntoView({ block: 'nearest' });
         } finally {
             this.working = this.controls.disabled = false;
             this.buttons();
@@ -276,7 +279,8 @@ export class WorkbookJobsPane {
     private async choose(action: string) {
         if (this.picker) return (await this.request<string[]>({ action }))[0] ?? '';
         if (this.path.value.trim()) return this.path.value.trim();
-        this.get<HTMLDetailsElement>('workbook-job-path-label').open = true;
+        this.get<HTMLDetailsElement>('workbook-job-file-options').open = true;
+        requestAnimationFrame(() => this.path.focus());
         throw new Error('Enter a full local file or output path.');
     }
 

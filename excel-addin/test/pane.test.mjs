@@ -51,6 +51,7 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
                     value: '',
                     dataset: {},
                     setAttribute() {},
+                    replaceChildren(...children) { this.children = children; },
                     addEventListener(event, handler) { this[event] = handler; },
                     reportValidity() { return true; },
                     querySelectorAll() { return []; },
@@ -85,7 +86,10 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
     first.get('#pair-code').value = 'initial-code';
     await first.get('#connection').submit({ preventDefault() {} });
     const paired = sockets.at(-1);
-    const documentTools = { office_commands: true, cell_values: true };
+    const documentTools = {
+        office_commands: true, cell_values: true, recipe_selection: true, recipe_row_selection: true, recipe_sum: true, recipe_sum_edits: true,
+        recipe_sums: true, recipe_named_sums: true, recipe_row_sums: true, recipe_preview: true,
+    };
     assert.deepEqual(paired.hello(), { protocol: 1, document: catalog, workbook: '', pair_code: 'initial-code', ...documentTools });
     paired.receive({ type: 'ready', binding: 'first', workbook: '/tmp/catalog.xlsx', enrollment: 'saved-credential' });
     assert.equal(first.get('#pair-code').value, '');
@@ -151,6 +155,7 @@ test('saved enrollment reconnects workbooks by path and remembers a deliberate d
             host: 'PowerPoint', isSetSupported: (set, version) => copies || !(set === 'PowerPointApi' && version === '1.8'),
         });
         assert.deepEqual(sockets.at(-1).hello(), { protocol: 1, document: deck.url, workbook: '', enrollment: 'saved-credential',
-            office_commands: true, cell_values: false, slide_copies: copies, app: 'powerpoint' });
+            office_commands: true, cell_values: false, recipe_selection: false, recipe_row_selection: false, recipe_sum: false, recipe_sum_edits: false,
+            recipe_sums: false, recipe_named_sums: false, recipe_row_sums: false, recipe_preview: false, slide_copies: copies, app: 'powerpoint' });
     }
 });

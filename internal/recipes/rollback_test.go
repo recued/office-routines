@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"officeroutines/internal/data"
 )
 
 func TestRollbackExportKeepsTheActiveLibraryAndExistingDestination(t *testing.T) {
@@ -21,9 +23,15 @@ func TestRollbackExportKeepsTheActiveLibraryAndExistingDestination(t *testing.T)
 	if err := library.Save("weekly", recipe); err != nil {
 		t.Fatal(err)
 	}
+	live := recipe
+	live.FinalSelection = &data.ExcelSelection{Worksheet: "Stock", Range: "B:B"}
+	if err := library.Save("review-stock", live); err != nil {
+		t.Fatal(err)
+	}
 	destination := filepath.Join(root, "rollback")
 	result, err := library.ExportRollback(destination)
-	if err != nil || result.Recipes != 1 || result.Directory != destination {
+	if err != nil || result.Recipes != 1 || result.Directory != destination ||
+		len(result.SkippedLiveExcel) != 1 || result.SkippedLiveExcel[0] != "review-stock" {
 		t.Fatalf("rollback export: %+v, %v", result, err)
 	}
 	exported, err := Open(destination)
@@ -33,6 +41,9 @@ func TestRollbackExportKeepsTheActiveLibraryAndExistingDestination(t *testing.T)
 	copied, err := exported.Load("weekly")
 	if err != nil || copied.Description != "" || copied.Table != recipe.Table || len(copied.Changes) != len(recipe.Changes) {
 		t.Fatalf("rollback recipe: %+v, %v", copied, err)
+	}
+	if _, err := exported.Load("review-stock"); !os.IsNotExist(err) {
+		t.Fatalf("rollback export copied a recipe with a required live selection: %v", err)
 	}
 	active, err := library.Load("weekly")
 	if err != nil || active.Description != recipe.Description {

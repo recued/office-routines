@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -26,14 +27,59 @@ type cellEdit struct {
 	want    any
 	actual  any
 	style   int
+	column  string
+	key     map[string]any
 }
 
 type savedPlan struct {
-	table      ooxml.ExcelTable
-	columns    []int
-	rows       int
-	cells      []cellEdit
-	dateSystem int
+	table       ooxml.ExcelTable
+	columns     []int
+	rows        int
+	cells       []cellEdit
+	dateSystem  int
+	sums        []savedSum
+	legacySum   bool
+	previewHash string
+}
+
+func (plan savedPlan) describe(target TargetResult) TargetResult {
+	target.Rows, target.Cells = plan.rows, len(plan.cells)
+	if len(plan.sums) != 0 {
+		target.Rows, target.Cells = max(target.Rows, 1), target.Cells+len(plan.sums)
+		if plan.legacySum {
+			target.Sum = &plan.sums[0].result
+		} else {
+			for _, sum := range plan.sums {
+				target.Sums = append(target.Sums, sum.result)
+			}
+		}
+	}
+	return target
+}
+
+func (plan savedPlan) previewEdits(remaining *int) (*data.ExcelEditPreview, error) {
+	if len(plan.cells) == 0 {
+		return nil, nil
+	}
+	preview := &data.ExcelEditPreview{Table: plan.table.Name, Worksheet: plan.table.Sheet, Edits: []data.ExcelCellEdit{}}
+	for _, cell := range plan.cells {
+		if *remaining == 0 {
+			break
+		}
+		edit := data.ExcelCellEdit{Cell: cell.address, Column: cell.column, Key: cell.key, Before: cell.actual, After: cell.want}
+		encoded, err := json.Marshal(edit)
+		if err != nil {
+			return nil, fmt.Errorf("encode Excel edit preview for %s: %w", cell.address, err)
+		}
+		cost := len(encoded) + 1 // Include the array separator.
+		if cost > *remaining {
+			break
+		}
+		*remaining -= cost
+		preview.Edits = append(preview.Edits, edit)
+	}
+	preview.Omitted = len(plan.cells) - len(preview.Edits)
+	return preview, nil
 }
 
 func applySaved(ctx context.Context, options Options, patch data.LivePatch, receipt Receipt) (Receipt, error) {
@@ -71,7 +117,14 @@ func applySaved(ctx context.Context, options Options, patch data.LivePatch, rece
 		defer os.RemoveAll(stage)
 	}
 	usedNames := make(map[string]bool)
-	client := officecli.Client{}
+	type preparedFile struct {
+		working string
+		target  TargetResult
+		plan    savedPlan
+	}
+	prepared := make([]preparedFile, 0, len(files))
+	previewBytes := data.MaxExcelEditPreviewBytes
+	var previewTargets []savedPreviewTarget
 	for _, file := range files {
 		out := TargetResult{Workbook: file}
 		working := file
@@ -82,18 +135,45 @@ func applySaved(ctx context.Context, options Options, patch data.LivePatch, rece
 				return receipt, err
 			}
 			out.Output = filepath.Join(destination, name)
+			if options.PreviewID != "" {
+				hash, err := savedWorkingHash(ctx, working)
+				if err != nil {
+					return receipt, err
+				}
+				previewTargets = append(previewTargets, savedPreviewTarget{Path: file, Hash: hash})
+			}
 		}
 		plan, err := prepareSaved(ctx, working, patch)
 		if err != nil {
 			return receipt, fmt.Errorf("%s: %w", file, err)
 		}
-		if !options.Preview {
-			if err := writeSaved(ctx, &client, working, patch, plan); err != nil {
-				return receipt, fmt.Errorf("%s: %w", file, err)
+		if options.Preview {
+			previewTargets = append(previewTargets, savedPreviewTarget{Path: file, Hash: plan.previewHash})
+			out.EditPreview, err = plan.previewEdits(&previewBytes)
+			if err != nil {
+				return receipt, err
 			}
+			receipt.Targets = append(receipt.Targets, plan.describe(out))
+		} else {
+			prepared = append(prepared, preparedFile{working, out, plan})
 		}
-		out.Rows, out.Cells = plan.rows, len(plan.cells)
-		receipt.Targets = append(receipt.Targets, out)
+	}
+	var id string
+	if patch.PreviewRecipe != "" {
+		id, err = savedPreviewID(patch.PreviewRecipe, previewTargets)
+		if err != nil {
+			return receipt, err
+		}
+		if options.PreviewID != "" && id != options.PreviewID {
+			return receipt, errStalePreview
+		}
+	}
+	client := officecli.Client{}
+	for _, file := range prepared {
+		if err := writeSaved(ctx, &client, file.working, patch, file.plan); err != nil {
+			return receipt, fmt.Errorf("%s: %w", file.target.Workbook, err)
+		}
+		receipt.Targets = append(receipt.Targets, file.plan.describe(file.target))
 	}
 	if !options.Preview {
 		if err := ctx.Err(); err != nil {
@@ -104,6 +184,7 @@ func applySaved(ctx context.Context, options Options, patch data.LivePatch, rece
 		}
 	}
 	receipt.OfficeCLICalls = client.Calls
+	receipt.PreviewID = id
 	return receipt, nil
 }
 
@@ -158,6 +239,21 @@ func prepareSaved(ctx context.Context, file string, patch data.LivePatch) (plan 
 	if err != nil {
 		return plan, err
 	}
+	if patch.Preview {
+		plan.previewHash, err = hashSavedWorkbook(ctx, source, info.Size())
+		if err != nil {
+			return plan, err
+		}
+		defer func() {
+			if err != nil {
+				return
+			}
+			current, checkErr := os.Stat(file)
+			if checkErr != nil || !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
+				err = errStalePreview
+			}
+		}()
+	}
 	area, err := staging.New("", recipeScratchBytes)
 	if err != nil {
 		return plan, err
@@ -168,6 +264,13 @@ func prepareSaved(ctx context.Context, file string, patch data.LivePatch) (plan 
 		return plan, err
 	}
 	defer func() { err = errors.Join(err, workbook.Close()) }()
+	if sums := patch.SumSpecs(); len(sums) != 0 {
+		plan.sums, err = prepareSums(ctx, workbook, area, sums)
+		plan.legacySum = patch.Sum != nil
+		if err != nil || len(patch.Rows) == 0 {
+			return plan, err
+		}
+	}
 	plan.dateSystem = 1900
 	if workbook.Date1904 {
 		plan.dateSystem = 1904
@@ -193,7 +296,7 @@ func prepareSaved(ctx context.Context, file string, patch data.LivePatch) (plan 
 		if !found {
 			return nil
 		}
-		if err := checkLegacyDateCell(workbook, patch, value, fields[0]); err != nil {
+		if err := checkLegacyDateCell(workbook, patch.RecipeDateSystem, value, fields[0]); err != nil {
 			return fmt.Errorf("key in row %d: %w", number, err)
 		}
 		if matched[row] {
@@ -201,6 +304,10 @@ func prepareSaved(ctx context.Context, file string, patch data.LivePatch) (plan 
 		}
 		matched[row] = true
 		plan.rows++
+		var previewKey map[string]any
+		if patch.Preview {
+			previewKey = map[string]any{patch.Keys[0]: value}
+		}
 		for index, edit := range patch.Mask[row] {
 			if !edit {
 				continue
@@ -213,10 +320,19 @@ func prepareSaved(ctx context.Context, file string, patch data.LivePatch) (plan 
 			if err != nil {
 				return fmt.Errorf("cell %s: %w", address, err)
 			}
-			if err := checkLegacyDateCell(workbook, patch, patch.Rows[row][index], fields[index]); err != nil {
+			if err := checkLegacyDateCell(workbook, patch.RecipeDateSystem, patch.Rows[row][index], fields[index]); err != nil {
 				return fmt.Errorf("cell %s: %w", address, err)
 			}
-			plan.cells = append(plan.cells, cellEdit{address: address, want: patch.Rows[row][index], actual: value, style: fields[index].Style})
+			cell := cellEdit{address: address, want: patch.Rows[row][index], actual: value, style: fields[index].Style}
+			if patch.Preview {
+				cell.column, cell.key = patch.Headers[index], previewKey
+				// Retain an explicitly stored empty string in the preview.
+				switch fields[index].Type {
+				case "s", "inlineStr", "str":
+					cell.actual = fields[index].Value
+				}
+			}
+			plan.cells = append(plan.cells, cell)
 		}
 		return nil
 	})
@@ -240,8 +356,8 @@ func checkSavedDateSystem(patch data.LivePatch, target int) error {
 	return nil
 }
 
-func checkLegacyDateCell(book *ooxml.Workbook, patch data.LivePatch, value any, cell ooxml.ExcelCell) error {
-	if _, number := value.(float64); !number || patch.RecipeDateSystem == nil || *patch.RecipeDateSystem != 0 {
+func checkLegacyDateCell(book *ooxml.Workbook, system *int, value any, cell ooxml.ExcelCell) error {
+	if _, number := value.(float64); !number || system == nil || *system != 0 {
 		return nil
 	}
 	date, err := book.IsDateStyle(cell.Style)
@@ -265,7 +381,7 @@ func savedScalar(cell ooxml.ExcelCell) (any, error) {
 	case "s", "inlineStr", "str":
 		return cell.Value, nil
 	case "", "n":
-		if number, err := strconv.ParseFloat(cell.Value, 64); err == nil && validScalar(number) {
+		if number, err := strconv.ParseFloat(cell.Value, 64); err == nil && data.ValidExcelScalar(number) {
 			return number, nil
 		}
 	case "b":
@@ -282,8 +398,20 @@ func writeSaved(ctx context.Context, client *officecli.Client, file string, patc
 		edits = append(edits, officecli.Edit{Command: "set", Path: "/" + before.table.Sheet + "/" + cell.address,
 			Props: officecli.CellProperties(cell.want)})
 	}
-	if err := client.Batch(ctx, file, edits); err != nil {
-		return err
+	if len(edits) != 0 {
+		if err := client.Batch(ctx, file, edits); err != nil {
+			return err
+		}
+	}
+	if len(before.sums) != 0 {
+		// Calculate the totals against a fresh read of the staged workbook with the edits saved.
+		edits = edits[:0]
+		for i := range before.sums {
+			edits = append(edits, before.sums[i].edit())
+		}
+		if err := client.Batch(ctx, file, edits); err != nil {
+			return err
+		}
 	}
 	after, err := prepareSaved(ctx, file, patch)
 	if err != nil {
@@ -296,6 +424,11 @@ func writeSaved(ctx context.Context, client *officecli.Client, file string, patc
 		want := before.cells[index]
 		if cell.address != want.address || cell.actual != want.want || cell.style != want.style {
 			return fmt.Errorf("readback differed in value, type, or style at %s", want.address)
+		}
+	}
+	for i := range before.sums {
+		if err := before.sums[i].verify(&after.sums[i]); err != nil {
+			return err
 		}
 	}
 	return nil

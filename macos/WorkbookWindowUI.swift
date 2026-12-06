@@ -168,6 +168,7 @@ struct WorkbookNotice: View {
     let text: String
     var tone: WorkbookNoticeTone = .info
     var working = false
+    var maxLines: Int? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -178,7 +179,9 @@ struct WorkbookNotice: View {
             }
             Text(text)
                 .font(.callout)
+                .lineLimit(maxLines)
                 .fixedSize(horizontal: false, vertical: true)
+                .help(text)
                 .contextMenu {
                     Button("Copy message") {
                         NSPasteboard.general.clearContents()
@@ -201,12 +204,20 @@ struct WorkbookActionBar<Actions: View>: View {
         VStack(spacing: 7) {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                if !message.isEmpty { WorkbookNotice(text: message, tone: tone, working: working) }
-                HStack {
-                    if let result {
+                if !message.isEmpty { WorkbookNotice(text: message, tone: tone, working: working, maxLines: 3) }
+                if let result {
+                    HStack(spacing: 8) {
+                        Text(result.lastPathComponent)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(result.path)
+                        Spacer(minLength: 6)
                         OpenOfficeButton(file: result, allowsResultDirectory: true)
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result]) }
                     }
+                }
+                HStack {
                     Spacer()
                     actions
                 }

@@ -524,7 +524,7 @@ struct ReportJobsView: View {
         start(["job", "run", "--output", file.path], draft: prepared, activity: "Creating and verifying the report…") { (receipt: ReportReceipt) in
             state.result = URL(fileURLWithPath: receipt.output)
             state.tone = .success
-            state.status = "Verified \(receipt.rows) \(receipt.rows == 1 ? "row" : "rows") in \(file.lastPathComponent)"
+            state.status = "Verified \(receipt.rows) \(receipt.rows == 1 ? "row" : "rows")."
         }
     }
 

@@ -25,27 +25,55 @@ type recipeList struct {
 }
 
 type recipeSummary struct {
-	Name               string    `json:"name"`
-	Description        string    `json:"description,omitempty"`
-	App                ooxml.App `json:"app"`
-	Table              string    `json:"table,omitempty"`
-	RequiredParameters []string  `json:"required_parameters,omitempty"`
+	Name               string                `json:"name"`
+	Description        string                `json:"description,omitempty"`
+	App                ooxml.App             `json:"app"`
+	Table              string                `json:"table,omitempty"`
+	Operation          string                `json:"operation,omitempty"`
+	RequiresLiveExcel  bool                  `json:"requires_live_excel,omitempty"`
+	RequiredParameters []string              `json:"required_parameters,omitempty"`
+	RowParameters      []rowParameterSummary `json:"row_parameters,omitempty"`
+}
+
+type rowParameterSummary struct {
+	Name      string `json:"name"`
+	Table     string `json:"table"`
+	KeyColumn string `json:"key_column"`
+	Type      string `json:"type"`
 }
 
 type recipeName struct {
 	Name string `json:"name" jsonschema:"Saved recipe name from officeroutines_list_recipes"`
 }
 
+type recipeTargets struct {
+	Files     []string `json:"files,omitempty" jsonschema:"Saved files in the applicable Office format"`
+	Output    string   `json:"output,omitempty" jsonschema:"New directory for verified Office copies"`
+	Workbook  string   `json:"workbook,omitempty" jsonschema:"Full path or alias of one connected Excel workbook"`
+	Preview   bool     `json:"preview,omitempty" jsonschema:"Check targets without writing edits"`
+	PreviewID *string  `json:"preview_id,omitempty" jsonschema:"Apply only while the inputs and target state from this Excel preview still match. Pass the preview_id from a prior preview call"`
+	RunID     string   `json:"run_id,omitempty" jsonschema:"Unique ID supplied before a write so its outcome can be recovered after a disconnect"`
+}
+
 type recipeReplay struct {
+	recipeTargets
 	Name            string                 `json:"name" jsonschema:"Saved recipe name from officeroutines_list_recipes"`
-	Files           []string               `json:"files,omitempty" jsonschema:"Saved files in the recipe's Office format"`
-	Output          string                 `json:"output,omitempty" jsonschema:"New directory for verified Office copies"`
-	Workbook        string                 `json:"workbook,omitempty" jsonschema:"Full path or alias of one connected Excel workbook"`
 	Document        string                 `json:"document,omitempty" jsonschema:"Full path or alias of one connected Word document or PowerPoint deck"`
-	Preview         bool                   `json:"preview,omitempty" jsonschema:"Check targets without writing edits"`
 	Parameters      map[string]any         `json:"parameters,omitempty" jsonschema:"Map of recipe parameter names to typed values. Use either parameters or parameter_values"`
 	ParameterValues []recipeParameterValue `json:"parameter_values,omitempty" jsonschema:"List of named recipe parameters. Give each name exactly one of value (text), number, boolean, or clear (true). Use either parameter_values or parameters"`
-	RunID           string                 `json:"run_id,omitempty" jsonschema:"Unique ID supplied before a write so its outcome can be recovered after a disconnect"`
+}
+
+type writeTotalRequest struct {
+	recipeTargets
+	recipes.Total
+}
+
+type selectExcelRequest struct {
+	Workbook  string              `json:"workbook" jsonschema:"Full path or alias of a connected Excel workbook"`
+	Selection data.ExcelSelection `json:"selection" jsonschema:"The Excel range, table column, or keyed row to select"`
+	Preview   bool                `json:"preview,omitempty" jsonschema:"Resolve the address without changing the selection"`
+	PreviewID *string             `json:"preview_id,omitempty" jsonschema:"Select the range only while the target still matches this preview"`
+	RunID     string              `json:"run_id,omitempty" jsonschema:"Unique ID for recovering the outcome of a selection"`
 }
 
 type recipeParameterValue struct {
@@ -61,6 +89,7 @@ func recipeReplaySchema() *jsonschema.Schema {
 	if err != nil {
 		panic(err)
 	}
+	setPreviewIDSchema(schema)
 	list := schema.Properties["parameter_values"]
 	list.Type, list.Types = "array", nil
 	list.MaxItems = jsonschema.Ptr(data.MaxLivePatchCells)
@@ -77,7 +106,69 @@ func recipeReplaySchema() *jsonschema.Schema {
 	return schema
 }
 
+func writeTotalSchema() *jsonschema.Schema {
+	schema, err := jsonschema.For[writeTotalRequest](nil)
+	if err != nil {
+		panic(err)
+	}
+	setPreviewIDSchema(schema)
+	files := schema.Properties["files"]
+	files.Type, files.Types = "array", nil
+	columns := schema.Properties["columns"]
+	columns.Type, columns.Types, columns.MinItems = "array", nil, jsonschema.Ptr(1)
+	setExcelRowKeySchema(schema.Properties["row"])
+	setExcelSelectionSchema(schema.Properties["source"])
+	return schema
+}
+
+func selectExcelSchema() *jsonschema.Schema {
+	schema, err := jsonschema.For[selectExcelRequest](nil)
+	if err != nil {
+		panic(err)
+	}
+	setPreviewIDSchema(schema)
+	setExcelSelectionSchema(schema.Properties["selection"])
+	return schema
+}
+
+func setExcelSelectionSchema(selection *jsonschema.Schema) {
+	selection.Type, selection.Types = "object", nil
+	row := selection.Properties["row"]
+	setExcelRowKeySchema(row)
+	columns := row.Properties["columns"]
+	columns.Type, columns.Types, columns.MinItems = "array", nil, jsonschema.Ptr(1)
+	columns.MaxItems = jsonschema.Ptr(255)
+}
+
+func setExcelRowKeySchema(row *jsonschema.Schema) {
+	row.Type, row.Types = "object", nil
+	for name, kind := range map[string]string{"value": "string", "number": "number", "boolean": "boolean"} {
+		row.Properties[name].Type, row.Properties[name].Types = kind, nil
+	}
+}
+
+func setPreviewIDSchema(schema *jsonschema.Schema) {
+	preview := schema.Properties["preview_id"]
+	preview.Type, preview.Types, preview.Pattern = "string", nil, "^[0-9a-f]{64}$"
+}
+
+func (request recipeTargets) options() (recipes.Options, error) {
+	var previewID string
+	if request.PreviewID != nil {
+		if request.Preview || !data.ValidPreviewID(*request.PreviewID) {
+			return recipes.Options{}, fmt.Errorf("supply a valid preview ID when applying an Excel recipe")
+		}
+		previewID = *request.PreviewID
+	}
+	return recipes.Options{Files: request.Files, Output: request.Output, Workbook: request.Workbook,
+		Preview: request.Preview, PreviewID: previewID}, nil
+}
+
 func (request recipeReplay) options() (recipes.Options, error) {
+	options, err := request.recipeTargets.options()
+	if err != nil {
+		return recipes.Options{}, err
+	}
 	parameters := request.Parameters
 	if request.ParameterValues != nil {
 		if parameters != nil {
@@ -95,11 +186,8 @@ func (request recipeReplay) options() (recipes.Options, error) {
 			parameters[entry.Name] = value
 		}
 	}
-	return recipes.Options{
-		Name: request.Name, Files: request.Files, Output: request.Output,
-		Workbook: request.Workbook, Document: request.Document, Preview: request.Preview,
-		Parameters: parameters,
-	}, nil
+	options.Name, options.Document, options.Parameters = request.Name, request.Document, parameters
+	return options, nil
 }
 
 func (entry recipeParameterValue) resolve() (any, error) {
@@ -129,7 +217,7 @@ type recipeRunRequest struct {
 func addRecipeReaders(server *mcp.Server, library recipes.Library, instance string) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        listRecipesTool,
-		Description: "Discover saved recipes by name, user-provided description, Office app, target table, and required parameters. Use this to choose a recipe for the user's request.",
+		Description: "Discover saved recipes by name, description, Office app, target table, operation, and required parameters. Includes expected Excel key types for row parameters and whether recipes require live Excel.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, recipeList, error) {
 		names, err := library.Names()
@@ -176,9 +264,20 @@ func summarizeRecipe(name string, recipe recipes.Recipe) recipeSummary {
 	for _, change := range recipe.TextChanges {
 		parameters[change.Parameter] = struct{}{}
 	}
+	var rowParameters []rowParameterSummary
+	for _, parameter := range recipe.RowParameters {
+		parameters[parameter.Name] = struct{}{}
+		rowParameters = append(rowParameters, rowParameterSummary{
+			Name: parameter.Name, Table: parameter.Table, KeyColumn: parameter.KeyColumn, Type: parameter.KeyType(),
+		})
+	}
 	delete(parameters, "")
+	operation := ""
+	if recipe.Sum != nil || len(recipe.Sums) != 0 {
+		operation = "sum"
+	}
 	return recipeSummary{
-		Name: name, Description: recipe.Description, App: recipe.Host(), Table: recipe.Table,
-		RequiredParameters: slices.Sorted(maps.Keys(parameters)),
+		Name: name, Description: recipe.Description, App: recipe.Host(), Table: recipe.Table, Operation: operation,
+		RequiredParameters: slices.Sorted(maps.Keys(parameters)), RowParameters: rowParameters, RequiresLiveExcel: recipe.RequiresLiveExcel(),
 	}
 }

@@ -1,12 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-rc.21
 
-- MCP Bundles (`.mcpb`) for Apple Silicon Macs, x64 Windows, and x64 Linux
-  install OfficeRoutines in Claude Desktop in one step, with saved files
-  limited to a folder you choose. `scripts/build-mcpb.py` builds them from a
-  release, and OfficeRoutines is in the official MCP Registry as
-  `com.recued/office-routines`.
+- Record Excel totals and combine them with table edits. Replay a recipe
+  against a new export by row key, column name, and named result cell, even
+  when the new workbook moves those rows, columns, or destinations.
+- Use `ofrt job write-total` or `officeroutines_write_total` to write and
+  verify a SUM in an open workbook or in checked copies of saved XLSX files.
+  Record and replay a final selection in live Excel.
+- Preview Excel recipe edits, totals, and selections. Applying a preview
+  checks that the inputs and target state still match what was reviewed.
+- Choose **Copy AI prompt** from a saved recipe in the Excel, Word, or
+  PowerPoint pane. The prompt includes the exact recipe name and placeholders
+  for the selected route and any required values.
+- The Recued preview actions require version 3 of the OfficeRoutines pack.
+  The Office add-in remains in preview.
 - DSH (DeepSeek Harness) users can add OfficeRoutines from npm:
   `dsh plugin --profile web add @recued/dsh-officeroutines`. The plugin
   finds `ofrt` on PATH or where its installers put it, and the Office
@@ -19,6 +27,10 @@
 
 ## 0.1.0-rc.20
 
+- MCP Bundles (`.mcpb`) for Apple Silicon Macs, x64 Windows, and x64 Linux
+  install OfficeRoutines in Claude Desktop with saved files limited to a
+  folder you choose. OfficeRoutines appears in the MCP Registry as
+  `com.recued/office-routines`.
 - Read and change Excel, Word, and PowerPoint files with OfficeCLI's
   commands over MCP: get, query, view, set, add, remove, move, batch,
   create, help, and save. A file open in Office with its pane changes on

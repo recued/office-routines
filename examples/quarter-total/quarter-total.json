@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "description": "Write the Jan through Mar total for text SKU 019 in the Sales table to the workbook name QuarterTotal.",
+  "sum": {
+    "row_source": {
+      "table": "Sales",
+      "key_column": "SKU",
+      "key": "019",
+      "columns": ["Jan", "Feb", "Mar"]
+    },
+    "destination": {"name": "QuarterTotal"}
+  }
+}

@@ -34,6 +34,13 @@ must be in the service's PATH or a standard install location.
 
 3. Save the connection and review the tools. [Review tools in Recued](#review-tools-in-recued)
 
+Version 3 of the OfficeRoutines pack in Recued adds the Excel preview and
+apply actions. Use `excel.preview_total` to check the formula and
+`excel.write_total` to apply it with approval. For an open workbook,
+`excel.preview_selection` resolves the address and `excel.select` moves
+the highlight with approval. Use `recipe_run.read` to check the outcome by
+run ID. [Excel reference arguments](#excel-references)
+
 ## Connect to another local MCP client
 
 Run `ofrt job mcp install` with the app's name. It adds OfficeRoutines to
@@ -211,9 +218,9 @@ library with `--recipes /full/path/to/office-example/recipes`. Use full
 paths on the OfficeRoutines host and choose a new results folder.
 [Prepare the weekly sales example](getting-started.md#replay-the-weekly-sales-example)
 
-> Use the `officeroutines` connection to find the weekly sales review
-> recipe. Apply it to `/full/path/to/office-example/week-2.xlsx` and save
-> a verified copy in `/full/path/to/office-example/recued-results`.
+> Use the `officeroutines` connection to apply the saved recipe
+> `weekly-review` to `/full/path/to/office-example/week-2.xlsx`. Save a
+> verified copy in `/full/path/to/office-example/recued-results`.
 
 The result gives the output path and two checked edits. In the copy,
 North and South should show **Reviewed** and West should show **Pending**.
@@ -222,11 +229,44 @@ North and South should show **Reviewed** and West should show **Pending**.
 
 | Tool | Use |
 | --- | --- |
-| `officeroutines_list_recipes` | Discover recipes by name, description, Office app, and required parameters. |
+| `officeroutines_list_recipes` | Discover recipes by name, description, Office app, required parameters, and `requires_live_excel` or `operation` when applicable. |
 | `officeroutines_read_recipe` | Pass `name` to return the recorded edits as importable recipe JSON. |
-| `officeroutines_apply_recipe` | Pass `name`, a list of saved `files`, and a new `output` directory. Add `preview: true` to check targets before writing. Use `parameter_values` for any values the recipe requires. |
+| `officeroutines_apply_recipe` | Pass `name` and a connected `workbook` or `document` for live replay. For saved files, pass `name`, `files`, and a new `output` directory. Use `preview: true` to check targets and `parameter_values` to supply values. |
+| `officeroutines_write_total` | Write and verify a SUM of an Excel range, table column, or keyed row, directly in Excel or in copies of saved XLSX files. |
+| `officeroutines_select_excel` | Preview or highlight the cells of an Excel reference in one connected workbook. |
 | `officeroutines_read_recipe_run` | Pass `run_id` to recover the stored outcome and look up the result directory or target. |
 | `officeroutines_run_job` | Pass the path to a saved job in `job_path`. Override its inputs with `input_directory` and destination with `output_path` as needed. |
+
+When a recipe has `requires_live_excel: true`, pass the path or alias of an
+open, connected Excel workbook in `workbook`. The receipt includes the resolved
+range in `targets[].selection`. Saved-file replay rejects these recipes before
+writing.
+
+A recipe with `operation: "sum"` accepts either a connected Excel workbook
+or saved XLSX files. Receipts report the source, destination, and formula
+in `targets[].sum` for a single recorded SUM or in `targets[].sums` for
+multiple SUMs. A write receipt also includes each verified number.
+[Record a SUM in Excel](live-excel.md#record-a-sum-for-live-or-saved-workbooks)
+
+For a named SUM destination, the receipt gives the workbook name in
+`destination_name` and the current sheet and cell in `destination`.
+For a SUM that follows a table row key, `source.worksheet` and `source_cells`
+give the exact cells resolved by key and header in the target workbook.
+
+Recipes can include table edits and several SUMs. Submit the recipe through one
+`officeroutines_apply_recipe` call. The run applies any supplied table
+parameters before calculating the totals. [Add totals after table edits](live-excel.md#add-totals-after-table-edits)
+
+With `preview: true`, `targets[].edit_preview` describes planned Excel table
+edits. Each entry has the matched `key`, column header, resolved `cell`, and
+typed `before` and `after` values. `null` represents a blank or a requested
+clear. The result includes the worksheet and table, plus an `omitted` count
+when planned edits exceed the detail budget. A preview makes zero writes.
+
+Excel previews include a `preview_id` for **Apply this preview**. Pass it to
+`officeroutines_apply_recipe` with the same recipe, inputs, and targets and
+with `preview` omitted. The run stops before writing if the recipe or target
+state has changed. For saved files, set `output` when applying the preview.
 
 For a saved-file replay, pass these arguments to
 `officeroutines_apply_recipe`. Choose a new output directory under an
@@ -248,6 +288,108 @@ ID to `officeroutines_read_recipe_run` using the same recipe library.
 The stored outcome shows whether the run verified, failed, or remains
 unconfirmed. A repeated ID blocks a second write. For an unconfirmed run,
 inspect the target or output folder before retrying.
+
+### Name recipes and write prompts
+
+Select a saved recipe in the OfficeRoutines pane and choose **Copy AI
+prompt** to start with its exact name. Fill in the target and any parameter
+values before sending it to your agent.
+
+Give each recipe a short, distinct name. In the pane's **Description**
+field, say what it changes and where. The `weekly-review` example uses
+this description.
+
+> Weekly sales sign-off. Mark the North and South branch rows Reviewed in the Sales table.
+
+When you know the recipe, give your agent the exact saved name and the target.
+
+> Apply `weekly-review` to `/full/path/to/office-example/week-2.xlsx`.
+> Save a verified copy in `/full/path/to/office-example/review-by-name`.
+
+When you ask by description, repeat the words that identify the change.
+
+> Use my saved recipe to mark the North and South branch rows Reviewed in the
+> Sales table of `/full/path/to/office-example/week-2.xlsx`. Save a verified
+> copy in `/full/path/to/office-example/review-by-description`.
+
+`officeroutines_list_recipes` returns the saved names and descriptions.
+Pass the exact name from that list in `name` when reading or applying a
+recipe. If several recipes fit your request, give the exact name or say
+which edit you want, such as **mark Reviewed** or **flag for follow-up**.
+
+### Excel references
+
+Use the same reference in `source` for a total and in `selection` to
+highlight cells in Excel.
+
+| Reference | Example |
+| --- | --- |
+| Worksheet range | `{"worksheet":"Sheet1","range":"B2:D20"}` |
+| Entire worksheet column or row | Set `range` to `B:B` or `7:7` and give the worksheet. |
+| Table column | `{"table":"Sales","column":"Amount"}` selects the column's data cells. |
+| Keyed table row | `{"table":"Sales","row":{"key_column":"SKU","value":"019","columns":["Jan","Feb","Mar"]}}` |
+
+Give a keyed row one key field. Use `value` for text, `number` for a
+number, or `boolean` for true or false. Use `date_system` for a numeric
+date key. A keyed total needs the column headers to sum. To highlight the
+whole table row, omit `row.columns`.
+
+### Write a total in one call
+
+`officeroutines_write_total` sums an Excel reference and writes the
+result to a workbook name or a sheet and cell. This example totals
+three columns for text SKU `019`.
+
+```json
+{
+  "workbook": "sales-report",
+  "source": {
+    "table": "Sales",
+    "row": {"key_column": "SKU", "value": "019", "columns": ["Jan", "Feb", "Mar"]}
+  },
+  "destination": {"name": "QuarterTotal"},
+  "run_id": "quarter-total-019"
+}
+```
+
+Use a destination such as `{"worksheet":"Summary","cell":"B6"}` for a
+fixed cell. Existing clients can also use `table`, `columns`, and the
+optional `row` in place of `source`.
+
+Use `files` and a new `output` directory to write verified copies of saved
+XLSX files. Use `preview: true` to see the resolved cells and formula before
+writing. Pass the returned `preview_id` on apply to require the same
+target state. The write receipt includes the formula and verified number.
+
+For the CLI, put `source` and `destination` in `total.json`. Supply the
+workbook, output, and preview options on the command line.
+
+```sh
+ofrt job write-total --preview total.json ./report.xlsx
+ofrt job write-total --output ./checked total.json ./report.xlsx
+ofrt job write-total --excel /private/path/office-connection.json --workbook sales-report total.json
+```
+
+[Try the shortcut and replay the same SUM on a second workbook](getting-started.md#write-a-total-and-replay-it-on-a-new-export).
+
+### Select cells in Excel
+
+`officeroutines_select_excel` highlights cells in one open, connected
+workbook. This preview resolves the current row for SKU `019`.
+
+```json
+{
+  "workbook": "sales-report",
+  "selection": {"table": "Sales", "row": {"key_column": "SKU", "value": "019"}},
+  "preview": true
+}
+```
+
+The receipt returns the resolved address in `targets[].selection`.
+For a selection, omit `preview` and optionally pass the `preview_id` to
+require the same target. The pane reads the selection back after moving
+the highlight. Keyed row selection needs ExcelApi 1.16. Selecting
+nonadjacent cells needs ExcelApi 1.18.
 
 ### Supply values for a recipe
 
@@ -271,6 +413,20 @@ take text.
 Use the same format for preview and replay, with saved files or open
 documents. Clients that send a map can still use `parameters`. Choose
 one format per call.
+
+For a row input, `officeroutines_list_recipes` includes the input in
+`required_parameters` and gives its expected key type in `row_parameters`.
+Pass one value for the input. It replaces the recorded key for every edit
+and keyed SUM on that row. For example, send this to `officeroutines_apply_recipe`
+to run a recorded recipe for text SKU `019`.
+
+```json
+{
+  "name": "quarter-total",
+  "workbook": "sales-report",
+  "parameter_values": [{"name": "sku", "value": "019"}]
+}
+```
 
 For a Recued pack, declare `parameter_values` as an array with
 `maxItems` up to 2000. Its items are closed objects with `name`

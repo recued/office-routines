@@ -18,7 +18,7 @@ from pathlib import Path
 repo, stage, remote, label = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 native = repo / 'scripts' / 'native'
 assets = ['pane.html', 'pane.css', 'pane.js', 'excel.js', 'recipes.js', 'workbook-jobs.js', 'amount-review.js',
-          'document-pane.js', 'document-text.js', 'office-commands.js', 'office-export.js']
+          'document-pane.js', 'document-text.js', 'office-commands.js', 'office-export.js', 'recipe-prompt.js']
 manifest_names = {'excel': 'manifest.xml', 'word': 'word-manifest.xml', 'powerpoint': 'powerpoint-manifest.xml'}
 spec = {
     'excel': {'name': 'OfficeRoutines Native Excel.xlsx', 'alias': 'native-xl', 'manifest_id': '6f91b815-ade6-44e1-a036-f742d5bc287e'},

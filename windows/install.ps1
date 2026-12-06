@@ -152,7 +152,8 @@ $pilotFiles = @()
 if ($OfficePilot) {
     $pilotFiles += [pscustomobject]@{ Source = Get-CheckedBundleFile 'office-pilot.ps1'; Target = 'office-pilot.ps1' }
     foreach ($name in @('pane.html', 'pane.css', 'pane.js', 'excel.js', 'recipes.js', 'workbook-jobs.js',
-        'amount-review.js', 'document-pane.js', 'document-text.js', 'office-commands.js', 'office-export.js', 'manifest.xml', 'word-manifest.xml', 'powerpoint-manifest.xml')) {
+        'amount-review.js', 'document-pane.js', 'document-text.js', 'office-commands.js', 'office-export.js', 'recipe-prompt.js',
+        'manifest.xml', 'word-manifest.xml', 'powerpoint-manifest.xml')) {
         $relative = "addin/$name"
         $pilotFiles += [pscustomobject]@{ Source = Get-CheckedBundleFile $relative; Target = $relative }
     }

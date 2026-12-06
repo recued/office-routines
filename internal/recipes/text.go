@@ -26,6 +26,8 @@ func (recipe Recipe) bindText(parameters map[string]any, resolve bool) ([]ooxml.
 	app := recipe.Host()
 	if recipe.Version != Version || (app != ooxml.WordApp && app != ooxml.SlidesApp) ||
 		recipe.Table != "" || recipe.Key != "" || recipe.DateSystem != 0 || len(recipe.Changes) != 0 ||
+		len(recipe.RowParameters) != 0 ||
+		recipe.FinalSelection != nil || recipe.Sum != nil || len(recipe.Sums) != 0 ||
 		len(recipe.TextChanges) == 0 || len(recipe.TextChanges) > ooxml.MaxTextTargets {
 		return nil, fmt.Errorf("a Word or PowerPoint recipe needs only named text changes for its app")
 	}

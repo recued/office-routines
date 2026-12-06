@@ -41,7 +41,7 @@ func TestToolDiscovery(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	expected := []string{applyRecipeTool, listRecipesTool, readRecipeTool, readRecipeRunTool, runJobTool,
+	expected := []string{applyRecipeTool, listRecipesTool, readRecipeTool, readRecipeRunTool, runJobTool, writeTotalTool, selectExcelTool,
 		getTool, queryTool, viewTool, setTool, addTool, removeTool, moveTool, batchTool, createTool, helpTool, saveTool, copyTool, runTool}
 	slices.Sort(expected)
 	if !slices.Equal(names, expected) {

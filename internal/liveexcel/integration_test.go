@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +24,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"officeroutines/internal/data"
+	"officeroutines/internal/jobmcp"
 	"officeroutines/internal/jobs"
 	"officeroutines/internal/liveexcel"
 	"officeroutines/internal/ooxml"
@@ -439,7 +442,7 @@ func TestPaneRecipeCanPreviewAndReplayOnItsOwnConnection(t *testing.T) {
 	defer cancel()
 	root := t.TempDir()
 	companion := newCompanion(t, ctx, root)
-	conn := companion.connect(t, ctx, "report")
+	conn, _ := companion.hello(t, ctx, map[string]any{"protocol": 1, "workbook": "report", "pair_code": companion.pair, "recipe_preview": true})
 	request := func(id, action string, args map[string]any) {
 		args["action"] = action
 		send(t, ctx, conn, map[string]any{"type": "recipe", "id": id, "recipe": args})
@@ -459,16 +462,30 @@ func TestPaneRecipeCanPreviewAndReplayOnItsOwnConnection(t *testing.T) {
 		{"row":"North","column":"total","value":5},
 		{"row":"South","column":"Owner note","value":null}]}`)})
 	_ = reply("save")
+	previewID := strings.Repeat("a", 64)
+	var recipeKey string
 	for _, preview := range []bool{true, false} {
-		request("run", "apply", map[string]any{"options": map[string]any{"name": "recorded", "preview": preview}})
+		options := map[string]any{"name": "recorded", "preview": preview}
+		if !preview {
+			options["preview_id"] = previewID
+		}
+		request("run", "apply", map[string]any{"options": options})
 		command := receiveCommand(t, ctx, conn, "patch")
 		patch := command.Patch
 		if patch == nil || patch.Preview != preview || len(patch.Mask) != 2 || !patch.Mask[0][1] || patch.Mask[0][2] ||
 			patch.Mask[1][1] || !patch.Mask[1][2] || patch.Rows[1][2] != nil || patch.Version.Binding == "" {
 			t.Fatalf("unexpected sparse replay request: %+v", patch)
 		}
-		send(t, ctx, conn, map[string]any{"type": "done", "id": command.ID, "rows": 2, "cells": 2})
-		if payload := reply("run"); !bytes.Contains(payload, []byte(`"cells":2`)) {
+		if preview {
+			recipeKey = patch.PreviewRecipe
+			if !data.ValidPreviewID(recipeKey) || patch.PreviewID != "" {
+				t.Fatalf("no preview was requested from the capable pane: %+v", patch)
+			}
+		} else if patch.PreviewID != previewID || patch.PreviewRecipe != recipeKey {
+			t.Fatalf("apply did not forward its matching preview: %+v", patch)
+		}
+		send(t, ctx, conn, map[string]any{"type": "done", "id": command.ID, "rows": 2, "cells": 2, "preview_id": previewID})
+		if payload := reply("run"); !bytes.Contains(payload, []byte(`"cells":2`)) || !bytes.Contains(payload, []byte(previewID)) {
 			t.Fatalf("recipe reply omitted the live result: %s", payload)
 		}
 	}
@@ -495,6 +512,306 @@ func TestPaneRecipeCanPreviewAndReplayOnItsOwnConnection(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("lost live write did not settle as unconfirmed after reconnect")
+}
+
+func TestLiveSelectionPatchChecksPaneSupportAndReadback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	companion := newCompanion(t, ctx, t.TempDir())
+	companion.connect(t, ctx, "older-pane")
+	client := liveexcel.NewClient(companion.path)
+	defer client.Close()
+	guarded := data.LivePatch{Workbook: "older-pane", PreviewID: strings.Repeat("a", 64), PreviewRecipe: strings.Repeat("b", 64),
+		Table: "Sales", Headers: []string{"SKU", "Jan"}, Keys: []string{"SKU"}, Rows: [][]any{{"007", 19}}}
+	guarded.Version, _ = client.Version(ctx, guarded.Workbook)
+	if _, err := client.Patch(ctx, guarded); err == nil || !strings.Contains(err.Error(), "updated OfficeRoutines pane") {
+		t.Fatalf("the older pane was allowed to receive a guarded write: %v", err)
+	}
+	version, err := client.Version(ctx, "older-pane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := &data.ExcelSelection{Table: "Sales", Column: "Amount"}
+	patch := data.LivePatch{Workbook: "older-pane", Version: version, Selection: target,
+		Table: "Sales", Headers: []string{"SKU", "Amount"}, Keys: []string{"SKU"}, Rows: [][]any{{"S-1", 42}}}
+	if _, err := client.Patch(ctx, patch); err == nil || !strings.Contains(err.Error(), "updated OfficeRoutines pane") {
+		t.Fatalf("mixed selection and cell patch was accepted by an older pane: %v", err)
+	}
+
+	code, err := client.PairingCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, ready := companion.hello(t, ctx, map[string]any{
+		"protocol": 1, "workbook": "review", "pair_code": code, "recipe_selection": true,
+	})
+	if ready.Type != "ready" {
+		t.Fatalf("updated pane failed to connect: %+v", ready)
+	}
+	patch = data.LivePatch{Workbook: "review", Version: data.LiveVersion{Binding: ready.Binding}, Selection: target}
+	type outcome struct {
+		result data.LiveWrite
+		err    error
+	}
+	for _, selection := range []string{"Sales!B2:B4", ""} {
+		reply := make(chan outcome, 1)
+		go func() {
+			result, err := client.Patch(ctx, patch)
+			reply <- outcome{result, err}
+		}()
+		command := receiveCommand(t, ctx, conn, "patch")
+		if command.Patch == nil || command.Patch.Selection == nil || *command.Patch.Selection != *target || len(command.Patch.Rows) != 0 {
+			t.Fatalf("unexpected selection-only request: %+v", command.Patch)
+		}
+		send(t, ctx, conn, map[string]any{"type": "done", "id": command.ID, "selection": selection})
+		got := <-reply
+		if selection == "" {
+			if !liveexcel.WriteUnconfirmed(got.err) {
+				t.Fatalf("missing selection readback did not mark the write unconfirmed: %v", got.err)
+			}
+		} else if got.err != nil || got.result.Selection != selection || got.result.Cells != 0 {
+			t.Fatalf("selection readback was lost: %+v", got)
+		}
+	}
+}
+
+func TestMCPKeyedSelectionCanPreviewApplyAndRecover(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	companion := newCompanion(t, ctx, t.TempDir())
+	_, older := companion.hello(t, ctx, map[string]any{
+		"protocol": 1, "workbook": "old-select", "pair_code": companion.pair, "recipe_selection": true,
+	})
+	if older.Type != "ready" {
+		t.Fatalf("older pane failed to connect: %+v", older)
+	}
+	companionClient := liveexcel.NewClient(companion.path)
+	defer companionClient.Close()
+	code, err := companionClient.PairingCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, ready := companion.hello(t, ctx, map[string]any{
+		"protocol": 1, "workbook": "report", "pair_code": code,
+		"recipe_selection": true, "recipe_row_selection": true, "recipe_preview": true,
+	})
+	if ready.Type != "ready" {
+		t.Fatalf("updated pane failed to connect: %+v", ready)
+	}
+	library, err := recipes.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server := jobmcp.NewServer(data.NewCache(0), companion.path, library, nil)
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "selection-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	key := "019"
+	target := data.ExcelSelection{Table: "Sales", Row: &data.ExcelRowSelection{
+		ExcelRowKey: data.ExcelRowKey{KeyColumn: "SKU", Value: &key}, Columns: []string{"Jan", "Mar"},
+	}}
+	call := func(args map[string]any) (*mcp.CallToolResult, error) {
+		return session.CallTool(ctx, &mcp.CallToolParams{Name: "officeroutines_select_excel", Arguments: args})
+	}
+	refused, err := call(map[string]any{"workbook": "old-select", "selection": target, "preview": true})
+	if err != nil || !refused.IsError || !strings.Contains(refused.Content[0].(*mcp.TextContent).Text, "keyed row selection") {
+		t.Fatalf("old pane received a keyed row selection: %+v, %v", refused, err)
+	}
+
+	const address = "Sheet1!B3,Sheet1!D3"
+	previewID := strings.Repeat("c", 64)
+	for _, preview := range []bool{true, false} {
+		args := map[string]any{"workbook": "report", "selection": target, "preview": preview}
+		if !preview {
+			args["preview_id"], args["run_id"] = previewID, "select-row"
+		}
+		type outcome struct {
+			result *mcp.CallToolResult
+			err    error
+		}
+		result := make(chan outcome, 1)
+		go func() {
+			reply, err := call(args)
+			result <- outcome{reply, err}
+		}()
+		command := receiveCommand(t, ctx, conn, "patch")
+		patch := command.Patch
+		if patch == nil || patch.Selection == nil || !reflect.DeepEqual(*patch.Selection, target) ||
+			patch.Preview != preview || patch.Workbook != "report" || patch.Version.Binding != ready.Binding ||
+			len(patch.Rows) != 0 || !data.ValidPreviewID(patch.PreviewRecipe) || (!preview && patch.PreviewID != previewID) {
+			t.Fatalf("unexpected selection request sent to the pane: %+v", patch)
+		}
+		send(t, ctx, conn, map[string]any{"type": "done", "id": command.ID, "selection": address, "preview_id": previewID})
+		reply := <-result
+		if reply.err != nil || reply.result.IsError {
+			t.Fatalf("selection MCP call failed: %+v", reply)
+		}
+		raw, err := json.Marshal(reply.result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var receipt recipes.Receipt
+		if err := json.Unmarshal(raw, &receipt); err != nil || len(receipt.Targets) != 1 ||
+			receipt.Targets[0].Selection != address || receipt.Targets[0].Cells != 0 ||
+			receipt.PreviewID != previewID || receipt.Preview != preview {
+			t.Fatalf("selection result was not returned: %s, %v", raw, err)
+		}
+		if want := !preview; (receipt.RunID == "select-row") != want {
+			t.Fatalf("selection run ID was %q for preview=%t", receipt.RunID, preview)
+		}
+	}
+	run, err := library.ReadRun("select-row", "test")
+	if err != nil || run.Status != "verified" || run.Selection != address || run.Recipe != recipes.SelectExcelName {
+		t.Fatalf("selection could not be recovered: %+v, %v", run, err)
+	}
+}
+
+func TestLiveSumRequiresASupportingPaneAndAVerifiedValue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	companion := newCompanion(t, ctx, t.TempDir())
+	companion.connect(t, ctx, "older-pane")
+	client := liveexcel.NewClient(companion.path)
+	defer client.Close()
+	version, err := client.Version(ctx, "older-pane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := data.ExcelSum{Source: data.ExcelSelection{Table: "Sales", Column: "Amount"},
+		Destination: data.ExcelCellRef{Worksheet: "Sales", Cell: "D9"}}
+	patch := data.LivePatch{Workbook: "older-pane", Version: version, Sum: &sum}
+	if _, err := client.Patch(ctx, patch); err == nil || !strings.Contains(err.Error(), "updated OfficeRoutines pane") {
+		t.Fatalf("the older pane was allowed to run a SUM: %v", err)
+	}
+	code, err := client.PairingCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, ready := companion.hello(t, ctx, map[string]any{"protocol": 1, "workbook": "review", "pair_code": code, "recipe_sum": true})
+	patch.Workbook, patch.Version = "review", data.LiveVersion{Binding: ready.Binding}
+	mixed := patch
+	mixed.Table, mixed.Headers, mixed.Keys = "Sales", []string{"SKU", "Amount"}, []string{"SKU"}
+	mixed.Rows = [][]any{{"A", 42}}
+	if _, err := client.Patch(ctx, mixed); err == nil || !strings.Contains(err.Error(), "table edits followed by SUM") {
+		t.Fatalf("a pane with standalone SUM could have skipped the table edits: %v", err)
+	}
+	type outcome struct {
+		write data.LiveWrite
+		err   error
+	}
+	zero := 0.0
+	for _, value := range []*float64{nil, &zero} {
+		reply := make(chan outcome, 1)
+		go func() {
+			write, err := client.Patch(ctx, patch)
+			reply <- outcome{write, err}
+		}()
+		request := receiveCommand(t, ctx, pane, "patch")
+		if request.Patch == nil || request.Patch.Sum == nil || *request.Patch.Sum != sum {
+			t.Fatalf("the pane received a different SUM: %+v", request.Patch)
+		}
+		result := data.ExcelSumResult{Source: data.ExcelSelection{Worksheet: "Sales", Range: "B2:B7"},
+			Destination: sum.Destination, Formula: "=SUM(B2:B7)", Value: value}
+		send(t, ctx, pane, map[string]any{"type": "done", "id": request.ID, "cells": 1, "sum": result})
+		got := <-reply
+		if value == nil && !liveexcel.WriteUnconfirmed(got.err) {
+			t.Fatalf("a write without a verified value was accepted: %v", got.err)
+		}
+		if value != nil && (got.err != nil || got.write.Sum == nil || got.write.Sum.Value == nil || *got.write.Sum.Value != zero) {
+			t.Fatalf("the SUM result was lost: %+v", got)
+		}
+	}
+}
+
+func TestLiveSumsRequireAllResultsAndACompatiblePane(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	companion := newCompanion(t, ctx, t.TempDir())
+	client := liveexcel.NewClient(companion.path)
+	defer client.Close()
+	_, older := companion.hello(t, ctx, map[string]any{
+		"protocol": 1, "workbook": "one-sum", "pair_code": companion.pair, "recipe_sum": true, "recipe_sum_edits": true,
+	})
+	source := data.ExcelSelection{Worksheet: "Sales", Range: "B2:B4"}
+	patch := data.LivePatch{Workbook: "one-sum", Version: data.LiveVersion{Binding: older.Binding},
+		Sums: []data.ExcelSum{
+			{Source: source, Destination: data.ExcelCellRef{Worksheet: "Sales", Cell: "D9"}},
+			{Source: source, Destination: data.ExcelCellRef{Worksheet: "Sales", Cell: "E9"}},
+			{Source: source, Destination: data.ExcelCellRef{Worksheet: "Sales", Cell: "F9"}},
+		}}
+	if _, err := client.Patch(ctx, patch); err == nil || !strings.Contains(err.Error(), "multiple SUM formulas") {
+		t.Fatalf("an older pane was allowed to run multiple SUMs: %v", err)
+	}
+	namedSum := data.ExcelSum{Source: source, Destination: data.ExcelCellRef{Name: "WeeklySalesTotal"}}
+	namedPatch := data.LivePatch{Workbook: patch.Workbook, Version: patch.Version, Sum: &namedSum}
+	if _, err := client.Patch(ctx, namedPatch); err == nil || !strings.Contains(err.Error(), "named SUM destinations") {
+		t.Fatalf("an older pane was allowed to run a named SUM destination: %v", err)
+	}
+	rowSum := data.ExcelSum{RowSource: &data.ExcelRowSource{Table: "Sales", KeyColumn: "SKU", Key: "007", Columns: []string{"Jan", "Feb", "Mar"}},
+		Destination: patch.Sums[1].Destination}
+	namedPatch.Sum = &rowSum
+	if _, err := client.Patch(ctx, namedPatch); err == nil || !strings.Contains(err.Error(), "keyed row SUMs") {
+		t.Fatalf("an older pane was allowed to run a keyed row SUM: %v", err)
+	}
+	code, err := client.PairingCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, ready := companion.hello(t, ctx, map[string]any{
+		"protocol": 1, "workbook": "sums", "pair_code": code, "recipe_sums": true, "recipe_named_sums": true,
+		"recipe_row_sums": true,
+	})
+	patch.Workbook, patch.Version = "sums", data.LiveVersion{Binding: ready.Binding}
+	results := make([]data.ExcelSumResult, len(patch.Sums))
+	for i, spec := range patch.Sums {
+		results[i] = data.ExcelSumResult{Source: source, Destination: spec.Destination, Formula: "=SUM(B2:B4)", Value: new(0.0)}
+	}
+	patch.Sums[2] = namedSum
+	results[2].DestinationName = namedSum.Destination.Name
+	patch.Sums[1] = rowSum
+	results[1].Source.Range = ""
+	results[1].Formula = "=SUM(E7,C7,B7)"
+	type outcome struct {
+		write data.LiveWrite
+		err   error
+	}
+	for _, test := range []struct {
+		count     int
+		confirmed bool
+	}{{2, false}, {3, false}, {3, true}} {
+		if test.confirmed {
+			results[1].SourceCells = []string{"E7", "C7", "B7"}
+		}
+		reply := make(chan outcome, 1)
+		go func() {
+			wrote, err := client.Patch(ctx, patch)
+			reply <- outcome{wrote, err}
+		}()
+		request := receiveCommand(t, ctx, pane, "patch")
+		if request.Patch == nil || !reflect.DeepEqual(request.Patch.Sums, patch.Sums) {
+			t.Fatalf("the pane received a different SUM list: %+v", request.Patch)
+		}
+		send(t, ctx, pane, map[string]any{"type": "done", "id": request.ID, "cells": test.count, "sums": results[:test.count]})
+		got := <-reply
+		if !test.confirmed && !liveexcel.WriteUnconfirmed(got.err) {
+			t.Fatalf("an incomplete SUM receipt was accepted: %v", got.err)
+		}
+		if test.confirmed && (got.err != nil || len(got.write.Sums) != 3 || got.write.Sums[2].Value == nil || *got.write.Sums[2].Value != 0 ||
+			!slices.Equal(got.write.Sums[1].SourceCells, results[1].SourceCells) ||
+			got.write.Sums[2].Destination.Cell != "F9" || got.write.Sums[2].DestinationName != "WeeklySalesTotal") {
+			t.Fatalf("the full SUM receipt was lost: %+v", got)
+		}
+	}
 }
 
 func TestDocumentTextClientReturnsTheVerifiedHostReceipt(t *testing.T) {
@@ -596,6 +913,7 @@ func TestHTTPCompanionPreservesTheLocalConnectionChecks(t *testing.T) {
 	check("GET", "/pane.html", "", "", http.StatusOK)
 	check("GET", "/office-commands.js", "", "", http.StatusOK)
 	check("GET", "/office-export.js", "", "", http.StatusOK)
+	check("GET", "/recipe-prompt.js", "", "", http.StatusOK)
 	check("GET", "/pane.html", "outside.example", "", http.StatusForbidden)
 	check("GET", "/bridge", "", "https"+strings.TrimPrefix(companion.origin, "http"), http.StatusForbidden)
 	check("POST", "/v1/pairing-code", "", "", http.StatusUnauthorized)
@@ -658,7 +976,7 @@ func startCompanion(t *testing.T, ctx context.Context, dir, workbooks string) ru
 
 func launchCompanion(t *testing.T, ctx context.Context, dir string, options liveexcel.ServeOptions, tlsConfig *tls.Config) runningCompanion {
 	t.Helper()
-	for _, name := range []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js", "document-pane.js", "document-text.js", "office-commands.js", "office-export.js"} {
+	for _, name := range []string{"pane.html", "pane.css", "pane.js", "excel.js", "recipes.js", "workbook-jobs.js", "amount-review.js", "document-pane.js", "document-text.js", "office-commands.js", "office-export.js", "recipe-prompt.js"} {
 		put(t, dir, name, "test add-in asset")
 	}
 	path := filepath.Join(dir, "connection.json")

@@ -1,0 +1,20 @@
+[
+  {"command": "set", "path": "/Sheet1/A1", "props": {"value": "Mar"}},
+  {"command": "set", "path": "/Sheet1/B1", "props": {"value": "Note"}},
+  {"command": "set", "path": "/Sheet1/C1", "props": {"value": "SKU"}},
+  {"command": "set", "path": "/Sheet1/D1", "props": {"value": "Feb"}},
+  {"command": "set", "path": "/Sheet1/E1", "props": {"value": "Jan"}},
+  {"command": "set", "path": "/Sheet1/A2", "props": {"value": 180}},
+  {"command": "set", "path": "/Sheet1/B2", "props": {"value": "Numeric SKU"}},
+  {"command": "set", "path": "/Sheet1/C2", "props": {"value": 19}},
+  {"command": "set", "path": "/Sheet1/D2", "props": {"value": 220}},
+  {"command": "set", "path": "/Sheet1/E2", "props": {"value": 200}},
+  {"command": "set", "path": "/Sheet1/A3", "props": {"value": 14}},
+  {"command": "set", "path": "/Sheet1/B3", "props": {"value": "Text SKU"}},
+  {"command": "set", "path": "/Sheet1/C3", "props": {"value": "019", "type": "string"}},
+  {"command": "set", "path": "/Sheet1/D3", "props": {"value": 21}},
+  {"command": "set", "path": "/Sheet1/E3", "props": {"value": 9}},
+  {"command": "add", "parent": "/Sheet1", "type": "table", "props": {"name": "Sales", "range": "A1:E3"}},
+  {"command": "set", "path": "/Sheet1/G6", "props": {"value": "Quarter total"}},
+  {"command": "add", "parent": "/", "type": "namedrange", "props": {"name": "QuarterTotal", "ref": "Sheet1!$I$6"}}
+]

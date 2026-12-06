@@ -3,11 +3,9 @@ package recipes
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf16"
 
 	"officeroutines/internal/data"
 	"officeroutines/internal/ooxml"
@@ -20,14 +18,18 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 // A recipe edits named targets in one Office app. Earlier Excel recipes
 // omit app and use a named table with typed scalar keys and values.
 type Recipe struct {
-	Version     int          `json:"version"`
-	App         ooxml.App    `json:"app,omitempty"`
-	Description string       `json:"description,omitempty"`
-	Table       string       `json:"table,omitempty"`
-	Key         string       `json:"key,omitempty"`
-	DateSystem  int          `json:"date_system,omitempty"`
-	Changes     []Change     `json:"changes,omitempty"`
-	TextChanges []TextChange `json:"text_changes,omitempty"`
+	Version        int                  `json:"version"`
+	App            ooxml.App            `json:"app,omitempty"`
+	Description    string               `json:"description,omitempty"`
+	Table          string               `json:"table,omitempty"`
+	Key            string               `json:"key,omitempty"`
+	DateSystem     int                  `json:"date_system,omitempty"`
+	Changes        []Change             `json:"changes,omitempty"`
+	TextChanges    []TextChange         `json:"text_changes,omitempty"`
+	RowParameters  []RowParameter       `json:"row_parameters,omitempty"`
+	FinalSelection *data.ExcelSelection `json:"final_selection,omitempty"`
+	Sum            *data.ExcelSum       `json:"sum,omitempty"`
+	Sums           []data.ExcelSum      `json:"sums,omitempty"`
 }
 
 type Change struct {
@@ -53,6 +55,8 @@ func (r Recipe) Host() ooxml.App {
 	return r.App
 }
 
+func (r Recipe) RequiresLiveExcel() bool { return r.FinalSelection != nil }
+
 // Bind resolves the same keyed cell edits for both replay backends. The
 // mask keeps unstated cells out of a sparse update, including blank values.
 func (r Recipe) Bind(parameters map[string]any) (data.LivePatch, error) {
@@ -61,9 +65,50 @@ func (r Recipe) Bind(parameters map[string]any) (data.LivePatch, error) {
 
 func (r Recipe) bind(parameters map[string]any, resolve bool) (data.LivePatch, error) {
 	if r.Host() != ooxml.Excel || len(r.TextChanges) != 0 {
-		return data.LivePatch{}, fmt.Errorf("choose an Excel table recipe for this operation")
+		return data.LivePatch{}, fmt.Errorf("choose an Excel recipe for this operation")
 	}
-	if r.Version != Version || strings.TrimSpace(r.Table) == "" || strings.TrimSpace(r.Key) == "" || len(r.Changes) == 0 {
+	if r.Version != Version {
+		return data.LivePatch{}, fmt.Errorf("expected a version %d recipe", Version)
+	}
+	patch := data.LivePatch{Selection: r.FinalSelection, Sum: r.Sum, Sums: r.Sums}
+	if err := patch.ValidateSums(); err != nil {
+		return data.LivePatch{}, err
+	}
+	used := make(map[string]bool)
+	rowKeys, err := bindRowParameters(r.RowParameters, parameters, used, resolve)
+	if err != nil {
+		return data.LivePatch{}, err
+	}
+	finish := func() (data.LivePatch, error) {
+		if err := rowKeys.checkReferences(); err != nil {
+			return data.LivePatch{}, err
+		}
+		if resolve && len(used) != len(parameters) {
+			return data.LivePatch{}, fmt.Errorf("the recipe received unexpected parameters")
+		}
+		return patch, nil
+	}
+	if err := rowKeys.bindSums(&patch); err != nil {
+		return data.LivePatch{}, err
+	}
+	if len(patch.SumSpecs()) != 0 && len(r.Changes) == 0 {
+		if r.Table != "" || r.Key != "" || r.DateSystem != 0 {
+			return data.LivePatch{}, fmt.Errorf("a SUM-only recipe cannot include table edit settings")
+		}
+		return finish()
+	}
+	if r.FinalSelection != nil {
+		if err := r.FinalSelection.Validate(); err != nil {
+			return data.LivePatch{}, err
+		}
+		if len(r.Changes) == 0 {
+			if r.Table != "" || r.Key != "" || r.DateSystem != 0 {
+				return data.LivePatch{}, fmt.Errorf("a selection-only recipe cannot include table edit settings")
+			}
+			return finish()
+		}
+	}
+	if strings.TrimSpace(r.Table) == "" || strings.TrimSpace(r.Key) == "" || len(r.Changes) == 0 {
 		return data.LivePatch{}, fmt.Errorf("a version %d recipe needs a named table, a key header, and cell changes", Version)
 	}
 	if len(r.Changes) > data.MaxLivePatchCells {
@@ -72,10 +117,10 @@ func (r Recipe) bind(parameters map[string]any, resolve bool) (data.LivePatch, e
 	if r.DateSystem != 0 && r.DateSystem != 1900 && r.DateSystem != 1904 {
 		return data.LivePatch{}, fmt.Errorf("recipe date_system must be 1900 or 1904")
 	}
-	patch := data.LivePatch{Table: r.Table, Keys: []string{r.Key}, Headers: []string{r.Key}, RecipeDateSystem: &r.DateSystem}
+	patch.Table, patch.RecipeDateSystem = r.Table, &r.DateSystem
+	patch.Keys, patch.Headers = []string{r.Key}, []string{r.Key}
 	rows := make(map[string]int)
 	columns := make(map[string]int)
-	used := make(map[string]bool)
 	type edit struct {
 		row, column int
 		value       any
@@ -88,6 +133,10 @@ func (r Recipe) bind(parameters map[string]any, resolve bool) (data.LivePatch, e
 		key, err := decodeScalar(change.Row)
 		if err != nil || key == nil || key == "" {
 			return data.LivePatch{}, fmt.Errorf("recipe changes require a nonblank scalar row key")
+		}
+		key, err = rowKeys.bind(r.Table, r.Key, key)
+		if err != nil {
+			return data.LivePatch{}, err
 		}
 		keyID := scalarKey(key)
 		row, found := rows[keyID]
@@ -111,9 +160,6 @@ func (r Recipe) bind(parameters map[string]any, resolve bool) (data.LivePatch, e
 	if len(patch.Rows)*len(patch.Headers) > data.MaxLivePatchCells {
 		return data.LivePatch{}, fmt.Errorf("the recipe exceeds the %d-cell replay window", data.MaxLivePatchCells)
 	}
-	if resolve && len(used) != len(parameters) {
-		return data.LivePatch{}, fmt.Errorf("the recipe received unexpected parameters")
-	}
 	for i := range patch.Rows {
 		patch.Rows[i] = slices.Grow(patch.Rows[i], len(patch.Headers)-1)[:len(patch.Headers)]
 		patch.Mask = append(patch.Mask, make([]bool, len(patch.Headers)))
@@ -125,7 +171,7 @@ func (r Recipe) bind(parameters map[string]any, resolve bool) (data.LivePatch, e
 		patch.Rows[change.row][change.column] = change.value
 		patch.Mask[change.row][change.column] = true
 	}
-	return patch, nil
+	return finish()
 }
 
 func (c Change) resolveValue(parameters map[string]any, used map[string]bool, resolve bool) (any, error) {
@@ -142,7 +188,7 @@ func (c Change) resolveValue(parameters map[string]any, used map[string]bool, re
 	if !ok {
 		return nil, fmt.Errorf("missing recipe parameter %q", c.Parameter)
 	}
-	if !validScalar(value) {
+	if !data.ValidExcelScalar(value) {
 		return nil, fmt.Errorf("invalid value for recipe parameter %q", c.Parameter)
 	}
 	used[c.Parameter] = true
@@ -151,27 +197,10 @@ func (c Change) resolveValue(parameters map[string]any, used map[string]bool, re
 
 func decodeScalar(encoded json.RawMessage) (any, error) {
 	var value any
-	if err := json.Unmarshal(encoded, &value); err != nil || !validScalar(value) {
+	if err := json.Unmarshal(encoded, &value); err != nil || !data.ValidExcelScalar(value) {
 		return nil, fmt.Errorf("recipe values must be Excel text, numbers, booleans, or null")
 	}
 	return value, nil
-}
-
-func validScalar(value any) bool {
-	switch v := value.(type) {
-	case string:
-		length := 0
-		for _, r := range v {
-			length += utf16.RuneLen(r)
-		}
-		return length <= 32767
-	case float64:
-		return !math.IsNaN(v) && !math.IsInf(v, 0)
-	case bool, nil:
-		return true
-	default:
-		return false
-	}
 }
 
 func scalarKey(value any) string {

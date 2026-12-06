@@ -77,7 +77,7 @@ After enrollment, a workbook connects automatically when its pane opens.
 | **Connection** | Shows the connection status. |
 | **Disconnect** | Pauses this workbook and remembers the choice when you reopen it. |
 | **Reconnect** | Connects using the saved enrollment. |
-| **Workbook** | Shows the ID and alias settings. An unsaved workbook has a temporary ID. |
+| **Connection details** | Shows the ID and alias settings. An unsaved workbook has a temporary ID. |
 
 Keep the same transport, host, and port across restarts. Start the
 companion and open the workbook pane to resume.
@@ -100,7 +100,8 @@ jobs can run with Excel closed. [Managed workbook results](../benchmarks/README.
 
 ## Use a workbook alias
 
-In **Workbook**, enter an optional shortcut and select **Save alias**. Changes
+Open the workbook's connection card, then **Connection details**. Enter an
+optional shortcut and select **Save alias**. Changes
 apply to the current connection when the workbook is connected. For aliases
 configured by the companion, pass `--workbooks workbooks.json` with a mapping
 to local workbook paths. Relative paths start at the JSON file's directory.
@@ -121,9 +122,9 @@ Excel provides only a remote URL.
 ### Compare amounts
 
 Open **Jobs** in a connected Excel pane and choose **Compare amounts**.
-Select the data cells in one Excel column and choose **Use Excel selection**
+Select the data cells in one Excel column and choose **Use selection**
 for the first or second list. A single cell sets the first data row. Selecting
-the entire column starts at row 2. **Column and file** lets you adjust the
+the entire column starts at row 2. **Column, rows, and file** lets you adjust the
 starting and ending rows. Choose a saved XLSX for a list in another workbook.
 
 **Compare amounts** counts occurrences of each exact signed amount at the selected
@@ -133,10 +134,10 @@ all three cells are candidates for review. **Amount counts agree** describes
 the counts for the selected amounts.
 
 **Highlight in this workbook** marks amount cells from the current workbook.
-Use **Next marked row** to inspect the surrounding entries and **Clear review
-marks** to remove the comparison's formatting. Save in Excel to keep the
-marks. **Save highlighted copies** uses saved XLSX files and verifies that
-their amounts match the preview. **Export review list** writes an optional
+Use **Next marked row** to inspect the surrounding entries. Choose
+**Review options → Clear review marks** to remove the comparison's formatting.
+Save in Excel to keep the marks. **Save highlighted copies** uses saved XLSX
+files and verifies that their amounts match the preview. **Export review list** writes an optional
 CSV with counts and candidate cell locations. The job accepts up to 10,000
 amount cells per list. Current-workbook selections can span up to 10,000 rows.
 
@@ -153,9 +154,30 @@ and the destination table. Map the source columns, preview, and select
 
 ## Record and replay edits
 
+### Write a total
+
+1. Open **Recipes → Write total** and choose a source. For **Table
+   column**, choose a header or use the column suggested from the current
+   Excel selection. For **Table row by ID**, choose the ID and the columns
+   to add. For **Worksheet range**, highlight the source cells and choose
+   **Use selected range**.
+2. Select a result cell outside the table in Excel and choose **Use selected
+   cell**. Check the sheet and cell shown in the pane.
+
+**Run now** writes the formula to the open workbook and checks its result.
+**Add to recipe** puts the same SUM in the recipe editor. Once saved, the
+recipe can run on the live workbook or on saved XLSX files.
+
+Choose **Text** for an ID such as `019`. Open **More options** to enter
+a result cell address or use a workbook-scoped Excel name.
+
+For a one-off run on saved files, put the definition in `total.json` and run
+`ofrt job write-total --output ./checked total.json ./report.xlsx`. [See the
+JSON definition and MCP tool](mcp.md#write-a-total-in-one-call).
+
 ### Record one table
 
-1. In a connected workbook, open **Recipes → Record a table**. Choose the
+1. In a connected workbook, open **Recipes → Record a recipe**. Choose the
    table and a column with unique keys such as `SKU`.
 2. Select **Start recording**, make your edits, then select **Stop and
    review**.
@@ -164,8 +186,7 @@ and the destination table. Map the source columns, preview, and select
    the recipe.
 
 Recording captures text, number, and Boolean edits, including pastes and
-clears, in one table. Keep the headers and key values fixed. Use a
-separate workflow for formula edits.
+clears, in one table. Keep the headers and key values fixed.
 
 - Recording reads up to 10,000 table cells. A replay can edit up to 2,000
   cells across the matched rows and columns.
@@ -173,10 +194,120 @@ separate workflow for formula edits.
   Re-record older recipes that use numeric dates to capture the date
   system.
 
+### Keep the final Excel selection
+
+Select a contiguous range, or click a row number or column letter to select
+the entire row or column. Choose **Record selection only**. To include a
+selection with table edits, check **Keep the final Excel selection** before
+**Stop and review**. When the selection covers the data cells of one table
+column, OfficeRoutines can save the table and header names, such as
+`Sales[Amount]`, and find the column again if it moves.
+
+These recipes show **Requires live Excel** and run on an open, connected
+workbook. Preview resolves the target range while leaving the current Excel
+selection in place. A run verifies the selected range and any cell edits.
+Saved-file replay can still target table columns by name for value edits.
+An agent can also select and verify a range, column, or keyed row in a
+connected workbook with one MCP call. [Select cells in Excel](mcp.md#select-cells-in-excel)
+
+### Record a SUM for live or saved workbooks
+
+1. Use **AutoSum** or enter a formula such as `=SUM(C7:F7)` or
+   `=SUM(Sales[Amount])` in a regular cell outside an Excel table.
+2. Select the result cell. In **Recipes → Record a recipe**, choose
+   **Record SUM formula**.
+3. Review the source and destination, then name and save the recipe.
+
+A recipe can record several SUM formulas. In the review, select each
+additional result cell in Excel and choose **Add selected SUM**. Each
+formula writes to one destination cell. If the source covers a named table column's data cells,
+OfficeRoutines finds that header again in each target, even if the column
+moved. Choose a destination outside the source range, merged cells, tables,
+and multi-cell formulas.
+
+To follow a specific record after sorting, choose its Excel table and unique
+key column before recording. Start with a formula such as `=SUM(C7:E7)`
+whose source is inside one data row of that table. The review shows the
+key and the source column headers. For example, it can sum `Jan`, `Feb`,
+and `Mar` for text SKU `"007"`. Replay finds those headers even when they
+are no longer adjacent. A missing key, duplicate key, or missing header stops
+the run before it writes. Keyed row sources support live Excel (ExcelApi 1.16)
+and saved XLSX replay through OfficeCLI.
+
+Give a result cell a workbook-scoped Excel name such as `WeeklySalesTotal`
+to let the recipe follow it when the report layout changes. When one visible
+workbook name points directly to the selected result cell, the review uses
+that name. Other destinations use the recorded sheet and cell address.
+Preview shows where the name resolves. A missing name or a name that fails
+to refer to one absolute cell in the workbook stops replay before writing.
+
+Preview shows the resolved source cells, destination, and planned formula. Replay
+writes the formula and checks the resulting
+number. Use **This workbook** in Excel or **Saved XLSX files** through
+OfficeCLI.
+
+```sh
+ofrt job apply --preview monthly-total ./north.xlsx ./south.xlsx
+ofrt job apply --output ./checked monthly-total ./north.xlsx ./south.xlsx
+```
+
+### Add totals after table edits
+
+Record the table edits and choose **Stop and review**. Select the result
+cell of an existing SUM formula in Excel, then choose **Add selected SUM**
+in the review. Repeat for each total and use **Remove** beside any formula
+you want to take out of the draft. A SUM over one data row of the recorded
+table follows the key column chosen for the edits.
+
+During replay, OfficeRoutines checks the keyed rows and every formula
+reference before writing. Use distinct destination cells outside all
+recorded SUM source ranges. The run applies the cell edits, then calculates
+the totals from the updated data. The receipt shows each resolved formula
+and verified total. The combined recipe runs in an open workbook or on
+saved XLSX files.
+
+### Choose the row when you run a recipe
+
+In the recording review, open **Row parameters** and name the input next to
+the recorded key. For example, name the input for `Sales[SKU] "007"` `sku`.
+That input controls every recorded edit and keyed SUM on that row. A row
+whose parameter name is blank uses its recorded key.
+
+In **Saved recipes**, enter the key before previewing or running. For text
+keys, enter `019` directly. Numeric and boolean keys take a number or
+`true` or `false`. The key must have the recorded Excel type. A missing or
+duplicate key in a target workbook stops replay before it writes.
+
+For CLI replay, save `{"sku":"019"}` in `row-input.json` and pass it with
+`--parameters`. [Supply recipe inputs over MCP](mcp.md#supply-values-for-a-recipe)
+
+```sh
+ofrt job apply --parameters row-input.json --output ./checked quarter-total ./report.xlsx
+```
+
 ### Apply the recipe
 
 In **Saved recipes**, choose a recipe and a target under **Run on**. Use
-**Preview targets** to check the table, columns, and matching rows.
+**Preview targets** to see each matched key, resolved cell address, and
+its current and proposed value alongside any planned SUM formulas. A
+preview makes zero writes. For a large preview, the pane reports how many
+edit details exceeded the response limit.
+
+Choose **Apply this preview** to require the recipe, inputs, and workbook state
+you just reviewed. A workbook edit or reconnect can invalidate a live preview.
+Saved previews check the contents of each source workbook. If the preview is
+out of date, **Preview targets** again before applying it.
+
+The CLI gives you the same option. Review the first result, then pass its
+`preview_id` with the same recipe, inputs, and source workbooks. Choose the
+new output folder when applying saved files.
+
+```sh
+ofrt job apply --preview --parameters row-input.json quarter-total ./report.xlsx > preview.json
+ofrt job apply --preview-id "$(jq -er .preview_id preview.json)" --parameters row-input.json --output ./checked quarter-total ./report.xlsx
+```
+
+For an in-place CLI replay, use `--in-place` when previewing and when applying.
 
 | Target | How to apply |
 | --- | --- |
@@ -202,8 +333,9 @@ the local library.
 Before rolling back to a release without recipe descriptions, run
 `ofrt job recipes export-rollback ./rollback-recipes`. The export publishes
 a new library of compatible recipe files and keeps the descriptions in the
-active library. Point the older CLI or MCP server at the exported library
-with `--recipes ./rollback-recipes`.
+active library. The export receipt lists recipes that require a newer runner
+under `skipped_live_excel` and `skipped_sum`. Point the older CLI or MCP
+server at the exported library with `--recipes ./rollback-recipes`.
 
 ### Replay from the terminal
 

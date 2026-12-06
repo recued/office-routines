@@ -148,6 +148,70 @@ connection. [Try a recipe in Chat](mcp.md#try-a-recipe-in-chat)
 To make your own recipes, open the OfficeRoutines pane in Office.
 [Record in Excel](live-excel.md#record-and-replay-edits) · [Record in Word and PowerPoint](live-documents.md#record-and-replay-named-text)
 
+## Write a total and replay it on a new export
+
+Use OfficeRoutines 0.1.0-rc.21 or later for `job write-total`.
+The example finds text SKU `019` in two layouts of the `Sales` table.
+Both inputs also have a distinct numeric SKU `19`. [Build the CLI](#build-the-cli-from-source)
+
+### Create the sample exports
+
+From the repository root, run these commands with `ofrt` on your PATH.
+
+```sh
+mkdir total-example
+ofrt create total-example/report-1.xlsx
+ofrt batch total-example/report-1.xlsx --input examples/quarter-total/report-1.json --json
+ofrt save total-example/report-1.xlsx
+ofrt create total-example/report-2.xlsx
+ofrt batch total-example/report-2.xlsx --input examples/quarter-total/report-2.json --json
+ofrt save total-example/report-2.xlsx
+```
+
+### Run the shortcut and replay the recipe
+
+Write the total to a copy of the first workbook. Import the supplied
+recipe for the same SUM, then apply it to a copy of the next export.
+
+```sh
+ofrt job write-total --output total-example/first-copy examples/quarter-total/total.json total-example/report-1.xlsx
+ofrt job recipes --recipes total-example/recipes import quarter-total examples/quarter-total/quarter-total.json
+ofrt job apply --recipes total-example/recipes --output total-example/next-copy quarter-total total-example/report-2.xlsx
+```
+
+Each receipt shows the resolved cells, formula, verified value, and results path.
+
+| Copy | Result cell | Formula | Verified value |
+| --- | --- | --- | ---: |
+| `first-copy/report-1.xlsx` | `Sheet1!I6` | `=SUM(E3,D3,A3)` | 44 |
+| `next-copy/report-2.xlsx` | `Sheet1!J6` | `=SUM(C8,G8,E8)` | 60 |
+
+To create the recipe in Excel, open `report-1.xlsx` and choose
+**Recipes → Write total**. Choose **Table row by ID** as the source and
+**Use a named result cell** under **More options**. Select table `Sales`, ID column
+`SKU`, and text ID `019`. Choose the three month columns and enter
+`QuarterTotal` as the workbook name. Choose **Add to recipe** to review
+and save it. [Write a total in Excel](live-excel.md#write-a-total)
+
+### Run the example through MCP
+
+Create the sample exports and import the recipe before connecting your
+agent. Start `ofrt job mcp` with `--recipes` pointing to the full path of
+`total-example/recipes`. Set `--allow-folder` to the full path of
+`total-example` to limit access to the example files.
+[Configure an MCP client](mcp.md#connect-to-another-local-mcp-client)
+
+1. Call `officeroutines_write_total` with the fields from `total.json`.
+   Set `files` to a list containing the full path of `report-1.xlsx`
+   and `output` to a new `agent-first-copy` directory under
+   `total-example`. [Example arguments](../examples/quarter-total/total.json)
+2. Ask the agent to apply the `quarter-total` recipe to `report-2.xlsx`
+   and save a verified copy in a new `agent-next-copy` directory. The
+   agent can call `officeroutines_apply_recipe` once with `name`, `files`,
+   and `output`. Use full paths for the file and results directory.
+
+Use a fresh output directory when repeating either write. [MCP tool arguments](mcp.md#discover-and-run-routines)
+
 ## Run a saved job
 
 A job is a saved data transformation, such as joining exports or filling

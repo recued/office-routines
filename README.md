@@ -92,6 +92,19 @@ as `officecli mcp`. If you use both, keep `officecli mcp` as its own entry.
 
 ## Try a recipe
 
+### Write a total and reuse it on the next export
+
+> Sum Jan, Feb, and Mar for text SKU `019` in the Sales table. Write the
+> result to QuarterTotal in a verified copy.
+
+`officeroutines_write_total` finds the SKU and month columns, writes the
+formula, and verifies **44** at `Sheet1!I6` in one MCP call. Save the same
+calculation as a recipe and ask your agent to apply it to the next export.
+The table, row, columns, and result cell have moved. The recipe resolves
+them again and verifies **60** at `Sheet1!J6`.
+
+[Run the two-workbook example](docs/getting-started.md#write-a-total-and-replay-it-on-a-new-export)
+
 ### Apply the weekly sales review to two workbooks
 
 The `weekly-review` recipe finds North and South by branch name, even
@@ -111,23 +124,19 @@ of cells checked. This command runs with Office closed.
 
 ### One apply call for a known recipe
 
-An agent that knows the recipe name and file paths can apply it in one
-tool call, including verification. In these examples, the recipe route
-used one discovery call and one apply call through Recued with Qwen 3.7
-Plus. Both routes produced the same verified cell values under the
-workload's instructions.
+An agent can apply the known `weekly-review` recipe to both workbooks in
+one Office call, including verification. OfficeCLI batch can write and
+verify the edits with one call per workbook. The saved recipe resolves rows
+by branch name when a new export moves them.
 
-| Weekly review | Individual OfficeCLI calls | Recipe tool calls with discovery | OfficeCLI tokens | Recipe tokens | Tokens saved |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| One workbook, two edits | 4 | 2 | 154,052 | 97,831 | 36.5% |
-| Two workbooks, six edits | 10 | 2 | 324,164 | 98,393 | 69.6% |
+| Weekly review | Batch Office calls | Recipe Office calls | Batch tokens | Recipe tokens |
+| --- | ---: | ---: | ---: | ---: |
+| One workbook, two edits | 1 | 1 | 69,909 | 76,603 |
+| Two workbooks, six edits | 2 | 1 | 70,737 | 77,297 |
 
-The two-workbook review took **4 model requests** with the recipe and
-**13** with individual OfficeCLI commands. Each row compares one verified
-run per route, with earlier attempts reported separately. The baseline
-uses one OfficeCLI command per edit. OfficeCLI also supports batch commands.
-The token totals include cached input.
-[Workloads and measurement details](benchmarks/README.md#weekly-sales-review-with-an-ai-agent) · [Benchmark receipts](benchmarks/fixtures/weekly-review-measurements.json)
+These are medians from three verified turns per route and workload. Both
+routes took three model requests per turn. Token totals include cached input.
+[Batch comparison](benchmarks/README.md#weekly-sales-recipes-versus-officecli-batch) · [Individual-command comparison](benchmarks/README.md#weekly-sales-review-with-an-ai-agent)
 
 ## Record and replay edits
 
@@ -154,9 +163,12 @@ an update to a large styled workbook.
 OfficeRoutines comes from Recued, a self-hosted gateway for choosing which
 files, accounts, and tools your AI can use. Like Recued, it gives an agent
 two ways to work: commands, step by step, for new work, and recipes for
-work that repeats. Ask Recued to run the weekly sales review in Chat. It
-can find the recipe by description, ask you to approve the write, and
-record the result in your run history.
+work that repeats. In Chat, use the exact saved name, such as `weekly-review`,
+or describe the edit using the words in the recipe description. Recued can
+ask you to approve the write and record the result in your run history.
+Choose **Copy AI prompt** in the OfficeRoutines pane to start with the
+selected recipe's exact name.
+[Name recipes and write prompts](docs/mcp.md#name-recipes-and-write-prompts)
 
 [Explore Recued](https://recued.com/) · [Install Recued](https://recued.com/get-started) · [Recued on GitHub](https://github.com/recued/recued) · [Connect OfficeRoutines to Recued](docs/mcp.md#connect-to-recued)
 

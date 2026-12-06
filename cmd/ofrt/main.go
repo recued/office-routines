@@ -44,6 +44,7 @@ func runJob(args []string) int {
        ofrt job amounts inspect workbook.xlsx | preview job.json
        ofrt job recipes [--recipes directory] list|show|import|delete|export-rollback [arguments]
        ofrt job apply [--preview] [--output directory | --in-place | --workbook path] recipe [file.xlsx ...]
+       ofrt job write-total [--preview] [--output directory | --in-place | --workbook path] total.json [file.xlsx ...]
        ofrt job version
        ofrt job doctor [--excel connection.json | --officecli-path]
        ofrt job local-cert --directory new-directory
@@ -71,8 +72,8 @@ func runJob(args []string) int {
 	if args[0] == "recipes" {
 		return runRecipes(args[1:])
 	}
-	if args[0] == "apply" {
-		return runRecipeApply(args[1:])
+	if args[0] == "apply" || args[0] == "write-total" {
+		return runRecipeApply(args[0], args[1:])
 	}
 	switch args[0] {
 	case "report":

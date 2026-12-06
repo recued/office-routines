@@ -14,15 +14,23 @@ const (
 )
 
 type hello struct {
-	Version        int       `json:"protocol"`
-	Workbook       string    `json:"workbook,omitempty"`
-	PairCode       string    `json:"pair_code,omitempty"`
-	Document       string    `json:"document,omitempty"`
-	Enrollment     string    `json:"enrollment,omitempty"`
-	App            ooxml.App `json:"app,omitempty"`
-	OfficeCommands bool      `json:"office_commands,omitempty"`
-	CellValues     bool      `json:"cell_values,omitempty"`
-	SlideCopies    bool      `json:"slide_copies,omitempty"`
+	Version            int       `json:"protocol"`
+	Workbook           string    `json:"workbook,omitempty"`
+	PairCode           string    `json:"pair_code,omitempty"`
+	Document           string    `json:"document,omitempty"`
+	Enrollment         string    `json:"enrollment,omitempty"`
+	App                ooxml.App `json:"app,omitempty"`
+	OfficeCommands     bool      `json:"office_commands,omitempty"`
+	CellValues         bool      `json:"cell_values,omitempty"`
+	RecipeSelection    bool      `json:"recipe_selection,omitempty"`
+	RecipeRowSelection bool      `json:"recipe_row_selection,omitempty"`
+	RecipeSum          bool      `json:"recipe_sum,omitempty"`
+	RecipeSumEdits     bool      `json:"recipe_sum_edits,omitempty"`
+	RecipeSums         bool      `json:"recipe_sums,omitempty"`
+	RecipeNamedSums    bool      `json:"recipe_named_sums,omitempty"`
+	RecipeRowSums      bool      `json:"recipe_row_sums,omitempty"`
+	RecipePreview      bool      `json:"recipe_preview,omitempty"`
+	SlideCopies        bool      `json:"slide_copies,omitempty"`
 }
 
 type command struct {
@@ -46,6 +54,11 @@ type frame struct {
 	Syncs         int                           `json:"office_syncs,omitempty"`
 	Rows          int                           `json:"rows,omitempty"`
 	Cells         int                           `json:"cells,omitempty"`
+	Selection     string                        `json:"selection,omitempty"`
+	Sum           *data.ExcelSumResult          `json:"sum,omitempty"`
+	Sums          []data.ExcelSumResult         `json:"sums,omitempty"`
+	EditPreview   *data.ExcelEditPreview        `json:"edit_preview,omitempty"`
+	PreviewID     string                        `json:"preview_id,omitempty"`
 	Message       string                        `json:"message,omitempty"`
 	Code          string                        `json:"code,omitempty"`
 	FailedStep    int                           `json:"failed_step,omitempty"`

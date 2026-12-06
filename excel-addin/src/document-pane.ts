@@ -1,5 +1,6 @@
 import { nameWordSelection, readTextTargets, maxTextTargets, type DocumentApp, type TextPreview, type TextSnapshot } from './document-text.js';
 import { label, names, options, type WorkbookRequest } from './workbook-jobs.js';
+import { bindCopyRecipePrompt, recipePrompt } from './recipe-prompt.js';
 
 type TextRecipe = {
     version: 1;
@@ -73,6 +74,8 @@ export class DocumentPane {
     private readonly recipeName = control<HTMLInputElement>('recipe-name');
     private readonly recordDescription = control<HTMLInputElement>('record-description');
     private readonly recipeDescription = control('recipe-description');
+    private readonly copyPrompt = control<HTMLButtonElement>('recipe-copy-prompt');
+    private readonly resetPromptCopy: () => void;
     private readonly parameters = new Map<string, HTMLInputElement>();
     private readonly targets = new Map<string, HTMLInputElement>();
     private inputs?: Inputs;
@@ -93,6 +96,8 @@ export class DocumentPane {
     ) {
         const word = app === 'word';
         control('fill-mode').textContent = word ? 'Fill a Word template' : 'Populate a deck template';
+        control('job-title').hidden = !word;
+        control('job-type').hidden = word;
         if (word) {
             control('chart-mode').remove();
             control('repeat-mode').remove();
@@ -150,7 +155,14 @@ export class DocumentPane {
         });
         this.bind('recipe-refresh', 'recipe', () => this.refreshRecipes());
         this.recipeList.addEventListener('change', () => this.work('recipe', () => this.loadRecipe()));
+        this.resetPromptCopy = bindCopyRecipePrompt(
+            this.copyPrompt, control<HTMLTextAreaElement>('recipe-ai-prompt'), control('recipe-copy-status'), () => {
+                if (!this.loaded) return;
+                return recipePrompt(this.recipeList.value, this.app, this.recipeRoute.value === 'files', this.parameters.keys());
+            },
+        );
         this.recipeRoute.addEventListener('change', () => {
+            this.resetPromptCopy();
             changesList(control('recipe-result'), []);
             this.update();
         });
@@ -170,14 +182,17 @@ export class DocumentPane {
     get recording() { return this.capturing || !!this.capture; }
 
     connection(connected: boolean, picker: boolean) {
-        if (!this.connected || picker !== this.picker) control<HTMLDetailsElement>('source-details').open = !picker;
+        const sourceDetails = control<HTMLDetailsElement>('source-details');
+        if (!this.connected || picker !== this.picker) sourceDetails.open = !picker;
+        sourceDetails.dataset.manual = String(!picker);
         if (this.connected && !connected) {
+            this.resetPromptCopy();
             control('recipe-status').textContent = this.capture ? 'Connection interrupted. Reconnect before reviewing the recording.' : '';
         }
         this.connected = connected;
         this.picker = picker;
         control('pick-source').hidden = !picker;
-        control('job-path-details').hidden = picker;
+        control('job-path-label').hidden = picker;
         control('recipe-picker').hidden = !picker;
         this.update();
     }
@@ -202,6 +217,7 @@ export class DocumentPane {
         } catch (error) {
             status.dataset.tone = 'error';
             status.textContent = error instanceof Error ? error.message : String(error);
+            if (area === 'job') status.scrollIntoView({ block: 'nearest' });
         } finally {
             this.busy = false;
             this.update();
@@ -221,6 +237,7 @@ export class DocumentPane {
         const description = this.loaded?.description ?? '';
         this.recipeDescription.textContent = description;
         this.recipeDescription.hidden = !description;
+        this.copyPrompt.disabled = !this.connected || this.busy || !this.loaded;
         control('recipe-files').hidden = this.recipeRoute.value !== 'files';
         control<HTMLButtonElement>('recipe-run').disabled = this.recording || !this.loaded;
         control<HTMLButtonElement>('recipe-preview').disabled = this.recording || !this.loaded;
@@ -320,6 +337,7 @@ export class DocumentPane {
     }
 
     private async loadRecipe() {
+        this.resetPromptCopy();
         this.loaded = undefined;
         this.parameters.clear();
         control('recipe-parameters').replaceChildren();
@@ -451,12 +469,11 @@ export class DocumentPane {
 
     private async choose(action: string) {
         if (this.picker) return (await this.job<string[]>({ action }))[0] ?? '';
-        const path = control<HTMLInputElement>('job-path').value.trim();
-        if (!path) {
-            control<HTMLDetailsElement>('job-path-details').open = true;
-            throw new Error('Enter a full local path.');
-        }
-        return path;
+        const input = control<HTMLInputElement>('job-path');
+        if (input.value.trim()) return input.value.trim();
+        control<HTMLDetailsElement>('job-file-options').open = true;
+        requestAnimationFrame(() => input.focus());
+        throw new Error('Enter a full local path.');
     }
 
     private async openJob() {

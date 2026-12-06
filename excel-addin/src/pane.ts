@@ -1,4 +1,4 @@
-import { WorkbookAdapter, UnverifiedWrite, type Batch, type Patch } from './excel.js';
+import { WorkbookAdapter, UnverifiedWrite, supportsRecipePreview, supportsRecipeSum, type Batch, type Patch } from './excel.js';
 import { RecipePane, type Request, type Reply } from './recipes.js';
 import { WorkbookJobsPane, type WorkbookRequest } from './workbook-jobs.js';
 import { DocumentPane, type DocumentRecipeRequest } from './document-pane.js';
@@ -32,6 +32,7 @@ const alias = document.querySelector<HTMLInputElement>('#alias')!;
 const aliasStatus = document.querySelector<HTMLElement>('#alias-status')!;
 const saveAlias = document.querySelector<HTMLButtonElement>('#save-alias')!;
 const connectionSettings = document.querySelector<HTMLDetailsElement>('#connection-settings')!;
+const connectionOptions = document.querySelector<HTMLDetailsElement>('#connection-options')!;
 const connectionState = document.querySelector<HTMLElement>('#connection-state')!;
 const activeWorkbook = document.querySelector<HTMLElement>('#active-workbook')!;
 const tabs = document.querySelector<HTMLElement>('#pane-tabs')!;
@@ -138,6 +139,7 @@ function requestRecipe<T = Reply>(request: Request | DocumentRecipeRequest): Pro
 function show(message: string, tone: 'error' | 'info' = 'info') {
     status.dataset.tone = tone;
     status.textContent = message;
+    if (tone === 'error') connectionSettings.open = true;
 }
 
 function displayWorkbook(path: string) {
@@ -182,9 +184,11 @@ function showTools() {
 
 function selectTool(tab: 'jobs' | 'recipes', focus = false) {
     if (!link?.binding || (tab === 'jobs' && !link.workbookJobs)) return;
+    const changed = selectedTab !== tab;
     selectedTab = tab;
     showTools();
-    if (focus) (tab === 'jobs' ? jobsTab : recipesTab).focus();
+    if (focus) (tab === 'jobs' ? jobsTab : recipesTab).focus({ preventScroll: true });
+    if (changed) window.scrollTo(0, 0);
 }
 
 jobsTab.addEventListener('click', () => selectTool('jobs'));
@@ -254,7 +258,7 @@ function workbookURL(): Promise<string> {
     return new Promise((resolve, reject) => {
         document.getFilePropertiesAsync((result) => {
             if (result.status === Office.AsyncResultStatus.Succeeded) resolve(result.value.url || '');
-            else reject(new Error(result.error?.message || 'Excel could not read the workbook path.'));
+            else reject(new Error(result.error?.message || `Office could not read the ${documentNoun()} path.`));
         });
     });
 }
@@ -271,6 +275,7 @@ function updateControls() {
     connectionState.textContent = connected ? 'Connected' : pairing ? 'Connecting' :
         !officeReady ? 'Starting' : enrollmentToken ? 'Disconnected' : `Pair ${documentNoun()}`;
     form.hidden = !officeReady || !!enrollmentToken || !!pairing;
+    connectionOptions.hidden = !officeReady;
     connect.disabled = form.hidden;
     disconnect.hidden = !pairing;
     disconnect.textContent = link?.binding ? 'Disconnect' : 'Cancel';
@@ -335,10 +340,17 @@ async function open(settings: Connection) {
             { pair_code: settings.code };
         const app = officeApp === 'excel' ? {} : { app: officeApp };
         const cellValues = officeApp === 'excel' && Office.context.requirements.isSetSupported('ExcelApi', '1.16');
+        const recipeSum = officeApp === 'excel' && supportsRecipeSum();
         // A PowerPoint that copies slides can undo a removal; one that cannot refuses it.
         const slideCopies = officeApp === 'powerpoint' ? { slide_copies: Office.context.requirements.isSetSupported('PowerPointApi', '1.8') } : {};
         socket.send(JSON.stringify({
-            protocol: 1, document: documentURL, workbook: shortcut, office_commands: true, cell_values: cellValues, ...slideCopies, ...app, ...credential,
+            protocol: 1, document: documentURL, workbook: shortcut, office_commands: true, cell_values: cellValues,
+            recipe_selection: officeApp === 'excel', recipe_row_selection: cellValues,
+            recipe_sum: recipeSum, recipe_sum_edits: recipeSum && cellValues,
+            recipe_sums: recipeSum && cellValues, recipe_named_sums: recipeSum && cellValues,
+            recipe_row_sums: recipeSum && cellValues,
+            recipe_preview: officeApp === 'excel' && supportsRecipePreview(),
+            ...slideCopies, ...app, ...credential,
         }));
     };
     socket.onmessage = (event) => {
@@ -472,7 +484,15 @@ async function execute(current: Link, command: Command) {
             if (!command.patch.preview && recipePane.recording) throw new Error('Finish or cancel the current recording before writing.');
             if (command.patch.version.binding !== binding) throw new Error('The workbook connection changed. Start a fresh job.');
             const result = await adapter.patch(command.patch, base + command.patch.version.revision, checkWorkbook);
-            await send(socket, JSON.stringify({ type: 'done', id, ...result, revision: result.revision - base }));
+            const reply = { type: 'done', id, ...result, revision: result.revision - base };
+            let payload = JSON.stringify(reply);
+            if (reply.edit_preview && encoder.encode(payload).length > frameLimit) {
+                const preview = reply.edit_preview;
+                preview.omitted = (preview.omitted ?? 0) + preview.edits.length;
+                preview.edits = [];
+                payload = JSON.stringify(reply);
+            }
+            await send(socket, payload);
         } else if (command.type === 'office') {
             const reading = command.office.commands.every((item) => ['get', 'query', 'view'].includes(item.command));
             if (!reading && workbookJobs?.busy) throw new Error('Finish the workbook job before changing the document.');
